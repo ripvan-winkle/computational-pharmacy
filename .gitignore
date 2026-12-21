@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+nb.sqlite3
+.env
+data/
+.DS_Store
+.venv/
+.env.*
+!.env.example
+*.sqlite3*
+*.pdf
+*.docx

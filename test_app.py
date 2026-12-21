@@ -1,0 +1,112 @@
+import io
+import json
+import os
+import tempfile
+import unittest
+import threading
+import urllib.request
+import urllib.error
+from pathlib import Path
+from unittest.mock import patch
+
+import fitz
+import app
+
+
+class FakeResponse(io.BytesIO):
+    pass
+
+
+class ReadingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_db, self.old_data = app.DB, app.DATA
+        app.DB = Path(self.temp.name) / 'test.db'
+        app.DATA = Path(self.temp.name) / 'data'
+        document = fitz.open()
+        page = document.new_page()
+        page.insert_text((72, 100), 'Participants slept for seven hours after treatment.')
+        self.pdf = document.tobytes()
+        document.close()
+
+    def tearDown(self):
+        app.DB, app.DATA = self.old_db, self.old_data
+        self.temp.cleanup()
+
+    def test_reading_persists_verified_quote_and_page(self):
+        response = {'choices':[{'message':{'content':json.dumps({'findings':[
+            {'claim':'The study reports sleep duration.', 'chunk_id':0,
+             'quote':'Participants slept for seven hours after treatment.'},
+            {'claim':'Invented result', 'chunk_id':0, 'quote':'not in the source'}
+        ]})}}]}
+        with patch.dict(os.environ, {'NB_API_KEY':'test'}), patch('urllib.request.urlopen', return_value=FakeResponse(json.dumps(response).encode())):
+            report = app.read_pdf(self.pdf, 'sample.pdf')
+        self.assertEqual(len(report['findings']), 1)
+        self.assertEqual(report['findings'][0]['page'], 1)
+        self.assertTrue((app.DATA / (report['id'] + '.pdf')).exists())
+        with app.connect() as db:
+            saved = json.loads(db.execute('SELECT report FROM readings').fetchone()[0])
+        self.assertEqual(saved, report)
+        self.assertEqual(app.extract_pages((app.DATA / (report['id'] + '.pdf')).read_bytes())[0]['page'], 1)
+
+    def test_missing_key_and_invalid_pdf(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, '未配置'):
+                app.read_pdf(self.pdf, 'sample.pdf')
+        with self.assertRaises(ValueError):
+            app.extract_pages(b'%PDF-invalid')
+
+    def test_identity_mismatch_requires_confirmation(self):
+        selected = {'paper': {'title':'A different paper title','pmid':'123'}, 'query':'sleep', 'run_id':1}
+        with patch('app.analyze_pages') as model:
+            with self.assertRaisesRegex(ValueError, '无法确认'):
+                app.read_pdf(self.pdf, 'sample.pdf', selected)
+            model.assert_not_called()
+
+    def test_http_workflow_and_offline_replay(self):
+        paper = {'pmid':'123','title':'Participants slept for seven hours after treatment.',
+                 'journal':'Example','date':'2024','url':'https://pubmed.ncbi.nlm.nih.gov/123/'}
+        fake_answer = {'choices':[{'message':{'content':json.dumps({'findings':[
+            {'claim':'Sleep duration was reported.','chunk_id':0,
+             'quote':'Participants slept for seven hours after treatment.'}]})}}]}
+        server = app.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = 'http://127.0.0.1:%d' % server.server_port
+        try:
+            with patch('app.search', return_value=[paper]):
+                request = urllib.request.Request(base+'/search', data=json.dumps({'query':'sleep'}).encode(), headers={'Content-Type':'application/json'})
+                with urllib.request.urlopen(request) as response:
+                    searched = json.load(response)
+            with patch.dict(os.environ, {'NB_API_KEY':'test'}), patch('app.analyze_pages', return_value=([{
+                'claim':'Sleep duration was reported.',
+                'quote':'Participants slept for seven hours after treatment.',
+                'page':1, 'rect':app.extract_pages(self.pdf)[0]['blocks'][0]['rect'],
+                'width':595, 'height':842, 'origin':'text'}], False)):
+                request = urllib.request.Request(base+'/read', data=self.pdf, headers={'Content-Type':'application/pdf','X-Filename':'paper.pdf','X-Run-Id':str(searched['run_id']),'X-Pmid':'123'})
+                with urllib.request.urlopen(request) as response:
+                    report = json.load(response)
+            self.assertEqual(report['identity_status'], 'matched')
+            self.assertEqual(report['findings'][0]['location_precision'], 'quote')
+            server.shutdown()
+            server.server_close()
+            thread.join()
+            server = app.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = 'http://127.0.0.1:%d' % server.server_port
+            with patch('app.search', side_effect=AssertionError('offline network call')), patch('app.analyze_pages', side_effect=AssertionError('offline model call')):
+                with urllib.request.urlopen(base+'/readings') as response:
+                    recorded = json.load(response)[0]['report']
+                with urllib.request.urlopen(base+'/page/'+report['id']+'/1') as response:
+                    self.assertTrue(response.read().startswith(b'\x89PNG'))
+            self.assertEqual(recorded['selected']['paper']['pmid'], '123')
+            self.assertEqual(recorded['events'], report['events'])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+
+if __name__ == '__main__':
+    unittest.main()
