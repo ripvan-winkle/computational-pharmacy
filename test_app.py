@@ -18,6 +18,15 @@ class FakeResponse(io.BytesIO):
 
 
 class ReadingTests(unittest.TestCase):
+    def test_local_settings(self):
+        config = Path(self.temp.name) / '.env'
+        config.write_text("NB_API_KEY='example'\nNB_MODEL=file-model\nOTHER=ignored\n")
+        with patch.dict(os.environ, {'NB_MODEL': 'shell-model'}, clear=True):
+            app.load_config(config)
+            self.assertEqual(os.environ['NB_API_KEY'], 'example')
+            self.assertEqual(os.environ['NB_MODEL'], 'shell-model')
+            self.assertNotIn('OTHER', os.environ)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.old_db, self.old_data = app.DB, app.DATA
