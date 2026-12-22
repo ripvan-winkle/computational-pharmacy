@@ -286,3 +286,10 @@
 - 点击查看原文后滚动至首个高亮，重复点击和同页切换也重新定位，保留缩放与回放；旧案例回放缺少 v2 字段时仍显示其原始描述。
 - `npm --prefix frontend run build` 通过；`NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest discover -q` 104/104 通过，使用临时测试库，日志 `/private/tmp/nb-ant-browser.log`。工作流刷新和高亮滚动使用受控浏览器测试，真实服务端到端验收由 Lead 继续。
 - `npm audit` 对既有 Vite 开发依赖报告 1 个 critical 和 esbuild 1 个 moderate；本版没有启动或对外暴露 Vite 开发服务器，生产页面由 FastAPI 提供构建产物。依赖升级和兼容验证尚未完成。
+
+## MVP Lite P0 候选（codex/mvp-lite）
+
+- 默认 `/` 提供问题、PDF、真实事件时间线和结果，`/workspace` 保留原工作台。复用现有解析、检索、精读 SSE 和预存案例 API；选文后就近上传，切换选文及新检索清除旧文件，选文期间禁止顶部独立分析，执行中锁定选文。
+- 五区报告保留引用、覆盖与人工核对提示，原文用 Drawer 打开。示例分别运行 PubMed 英文检索、读取本机最近历史、调用固定来源的吉非替尼预存案例；空节统一提示。
+- `npm --prefix frontend run build` 通过；`NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest discover -q` 使用临时库验证，最终结果见交付记录。视觉空态 1440/820/390 无页面级横向溢出。真实模型与真实历史验收由 Lead 执行。
+- 范围限制：自由问题的 C 仍需明确案例参数，通过原工作台补充；ABC 在 B 完成后提示继续对照，不自动推断案例或声称已完成。未实现 Lite 刷新后恢复运行，原工作台保留既有恢复能力。

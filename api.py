@@ -37,6 +37,7 @@ api.mount('/pdfjs', StaticFiles(directory=DIST / 'pdfjs', check_dir=False), name
 
 
 @api.get('/')
+@api.get('/workspace')
 def index():
     built = DIST / 'index.html'
     return FileResponse(built if built.is_file() else core.ROOT / 'index.html')

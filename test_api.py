@@ -647,7 +647,7 @@ class ApiMigrationTests(unittest.TestCase):
                     base = 'http://127.0.0.1:%d' % port
                     posts = []
                     page.on('request', lambda req: posts.append(req.url) if req.method == 'POST' and req.url.endswith('/executions') else None)
-                    page.goto(base)
+                    page.goto(base + '/workspace')
                     page.get_by_placeholder('输入 PubMed 检索词').fill('sleep')
                     page.get_by_role('button', name='检索文献').click()
                     page.get_by_placeholder('题名、期刊、日期或 PMID').fill('no match')
@@ -790,7 +790,7 @@ class ApiMigrationTests(unittest.TestCase):
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(headless=True)
                     page = browser.new_page()
-                    page.goto('http://127.0.0.1:%d/' % sock.getsockname()[1])
+                    page.goto('http://127.0.0.1:%d/workspace' % sock.getsockname()[1])
                     page.locator('input[type=file]').set_input_files({'name': 'test.pdf', 'mimeType': 'application/pdf', 'buffer': raw})
                     page.get_by_role('button', name='上传并精读').click()
                     page.get_by_text('组别或数值对应关系无法确认', exact=False).wait_for()
@@ -837,7 +837,7 @@ class ApiMigrationTests(unittest.TestCase):
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(headless=True)
                     page = browser.new_page()
-                    page.goto('http://127.0.0.1:%d/' % sock.getsockname()[1])
+                    page.goto('http://127.0.0.1:%d/workspace' % sock.getsockname()[1])
                     page.locator('input[type=file]').set_input_files({'name': 'test.pdf', 'mimeType': 'application/pdf', 'buffer': self.pdf})
                     page.get_by_role('button', name='上传并精读').click()
                     self.assertTrue(entered.wait(3))
@@ -856,6 +856,75 @@ class ApiMigrationTests(unittest.TestCase):
                 thread.join(5)
                 sock.close()
                 self.assertFalse(thread.is_alive())
+
+    @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS') == '1', 'Set NB_BROWSER_TESTS=1 to run Chromium tests')
+    def test_lite_examples_upload_and_history(self):
+        from playwright.sync_api import sync_playwright
+        title = 'Participants slept for seven hours after treatment.'
+        paper = {'pmid':'123', 'title':title, 'url':'https://pubmed.ncbi.nlm.nih.gov/123/',
+                 'journal':'Test', 'date':'2024', 'abstract':'Example abstract.', 'material_status':'abstract'}
+        entered, release = threading.Event(), threading.Event()
+        def analyze(pages):
+            entered.set()
+            if not release.wait(5): raise RuntimeError('test timeout')
+            return ([{'claim':'Sleep was reported.', 'quote':title, 'page':1,
+                      'rect':pages[0]['blocks'][0]['rect'], 'width':595, 'height':842, 'origin':'text'}], False)
+        sock = socket.socket(); sock.bind(('127.0.0.1', 0)); sock.listen(128)
+        server = uvicorn.Server(uvicorn.Config(api, log_level='error'))
+        other = {**paper, 'pmid':'456', 'title':'A different paper'}
+        with patch('app.load_config'), patch('app.search', return_value=[paper, other]) as search, patch('app.analyze_pages', side_effect=analyze):
+            thread = threading.Thread(target=server.run, kwargs={'sockets':[sock]}, daemon=True); thread.start()
+            try:
+                deadline=time.monotonic()+5
+                while not server.started and time.monotonic()<deadline: time.sleep(.01)
+                with sync_playwright() as p:
+                    browser=p.chromium.launch(headless=True); page=browser.new_page()
+                    page.goto('http://127.0.0.1:%d/' % sock.getsockname()[1])
+                    page.get_by_role('button',name='检索文献',exact=True).click()
+                    page.get_by_text('检索词：caffeine AND sleep；返回 2 条').wait_for()
+                    self.assertFalse(page.get_by_text('Example abstract.').first.is_visible())
+                    page.get_by_text('查看摘要').first.click()
+                    page.get_by_text('Example abstract.').first.wait_for()
+                    search.assert_called_once_with('caffeine AND sleep')
+                    page.get_by_role('button',name='选择此论文精读').first.click()
+                    page.get_by_text('已选 PMID 123').wait_for()
+                    self.assertTrue(page.get_by_role('button',name='上传并精读').is_disabled())
+                    page.get_by_label('为所选论文上传 PDF').set_input_files({'name':'old.pdf','mimeType':'application/pdf','buffer':self.pdf})
+                    page.get_by_role('button',name='选择此论文精读').nth(1).click()
+                    page.get_by_text('已选 PMID 456').wait_for()
+                    self.assertEqual(page.get_by_label('为所选论文上传 PDF').input_value(), '')
+                    self.assertTrue(page.get_by_role('button',name='上传并精读').is_disabled())
+                    self.assertTrue(page.get_by_label('上传 PDF',exact=True).is_disabled())
+                    page.get_by_role('button',name='选择此论文精读').first.click()
+                    page.get_by_label('为所选论文上传 PDF').set_input_files({'name':'old.pdf','mimeType':'application/pdf','buffer':self.pdf})
+                    page.get_by_label('科研问题').fill('')
+                    self.assertTrue(page.get_by_role('button',name='开始分析').is_disabled())
+                    page.get_by_role('button',name='上传并精读').click()
+                    self.assertTrue(entered.wait(3))
+                    self.assertTrue(page.get_by_role('button',name='选择此论文精读').nth(1).is_disabled())
+                    release.set()
+                    page.get_by_text('来源：PMID 123',exact=False).wait_for()
+                    self.assertNotIn('进行中', page.locator('aside').inner_text())
+                    page.get_by_role('button',name='吉非替尼案例').click()
+                    page.get_by_text('gefitinib · EGFR').wait_for()
+                    self.assertEqual(page.get_by_label('上传 PDF',exact=True).input_value(), '')
+                    self.assertEqual(page.get_by_label('科研问题').input_value(), '')
+                    page.get_by_role('button',name='新任务').click()
+                    page.get_by_label('上传 PDF').set_input_files({'name':'test.pdf','mimeType':'application/pdf','buffer':self.pdf})
+                    page.get_by_role('button',name='开始分析').click()
+                    page.get_by_text('Sleep was reported.',exact=False).first.wait_for()
+                    page.get_by_role('button',name='查看原文',exact=False).first.click()
+                    page.wait_for_function("document.querySelector('.page canvas')?.dataset.ready === 'true'")
+                    page.get_by_role('button',name='Close').click()
+                    page.get_by_role('button',name='新任务').click()
+                    page.get_by_role('button',name='历史精读回放').click()
+                    page.get_by_text('历史回放 ·',exact=False).wait_for()
+                    page.get_by_role('button',name='吉非替尼案例').click()
+                    page.get_by_text('gefitinib · EGFR').wait_for()
+                    self.assertIn('未执行实时预测',page.locator('main').inner_text())
+                    browser.close()
+            finally:
+                release.set();server.should_exit=True;thread.join(5);sock.close()
 
     @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS') == '1', 'Set NB_BROWSER_TESTS=1 to run Chromium tests')
     def test_react_workflow_proposal_and_actual_stage_events(self):
@@ -885,7 +954,7 @@ class ApiMigrationTests(unittest.TestCase):
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(headless=True)
                     page = browser.new_page()
-                    page.goto('http://127.0.0.1:%d/' % sock.getsockname()[1])
+                    page.goto('http://127.0.0.1:%d/workspace' % sock.getsockname()[1])
                     panel = page.get_by_role('region', name='工作流实验')
                     panel.get_by_placeholder('输入检索主题').fill('sleep')
                     panel.get_by_role('button', name='设置主题').click()
