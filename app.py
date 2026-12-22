@@ -12,6 +12,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import fitz
@@ -106,7 +107,28 @@ def search(query):
     params = urllib.parse.urlencode({'db':'pubmed','id':','.join(ids),'retmode':'json'})
     with urllib.request.urlopen(base + 'esummary.fcgi?' + params, timeout=20) as response:
         data = json.load(response)['result']
-    return [{'pmid':i, 'title':data[i].get('title',''), 'journal':data[i].get('fulljournalname',''), 'date':data[i].get('pubdate',''), 'url':'https://pubmed.ncbi.nlm.nih.gov/'+i+'/'} for i in ids]
+    params = urllib.parse.urlencode({'db':'pubmed','id':','.join(ids),'retmode':'xml'})
+    with urllib.request.urlopen(base + 'efetch.fcgi?' + params, timeout=20) as response:
+        try:
+            articles = ET.fromstring(response.read())
+        except ET.ParseError as exc:
+            raise ValueError('PubMed 返回的文献数据无法解析') from exc
+    abstracts = {}
+    for article in articles.findall('.//PubmedArticle'):
+        pmid = article.findtext('./MedlineCitation/PMID')
+        sections = []
+        for section in article.findall('./MedlineCitation/Article/Abstract/AbstractText'):
+            content = ' '.join(''.join(section.itertext()).split())
+            if content:
+                label = section.get('Label')
+                sections.append((label + ': ' if label else '') + content)
+        if pmid:
+            abstracts[pmid] = '\n'.join(sections)
+    if any(i not in abstracts for i in ids):
+        raise ValueError('PubMed 返回的文献记录不完整，请重试')
+    return [{'pmid':i, 'title':data[i].get('title',''), 'journal':data[i].get('fulljournalname',''),
+             'date':data[i].get('pubdate',''), 'url':'https://pubmed.ncbi.nlm.nih.gov/'+i+'/',
+             'abstract': abstracts.get(i, ''), 'material_status': 'abstract' if abstracts.get(i) else 'metadata_only'} for i in ids]
 
 class Handler(BaseHTTPRequestHandler):
     def bytes_response(self, content, content_type):

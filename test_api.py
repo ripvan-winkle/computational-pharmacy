@@ -34,7 +34,8 @@ class ApiMigrationTests(unittest.TestCase):
 
     def test_search_execution_events_and_history(self):
         title = 'Participants slept for seven hours after treatment.'
-        paper = {'pmid': '123', 'title': title, 'journal': 'Example', 'date': '2024', 'url': 'https://pubmed.ncbi.nlm.nih.gov/123/'}
+        paper = {'pmid': '123', 'title': title, 'journal': 'Example', 'date': '2024', 'url': 'https://pubmed.ncbi.nlm.nih.gov/123/',
+                 'abstract': 'Example abstract.', 'material_status': 'abstract'}
         def analyze(pages):
             return ([{'claim': 'Sleep was reported.', 'quote': title, 'page': 1,
                       'rect': pages[0]['blocks'][0]['rect'], 'width': 595, 'height': 842, 'origin': 'text'}], False)
@@ -104,7 +105,8 @@ class ApiMigrationTests(unittest.TestCase):
         self.assertTrue((DIST / 'index.html').is_file(), 'Run npm run build in frontend first')
         entered, release = threading.Event(), threading.Event()
         title = 'Participants slept for seven hours after treatment.'
-        paper = {'pmid': '123', 'title': title, 'journal': 'Example', 'date': '2024', 'url': 'https://pubmed.ncbi.nlm.nih.gov/123/'}
+        paper = {'pmid': '123', 'title': title, 'journal': 'Example', 'date': '2024', 'url': 'https://pubmed.ncbi.nlm.nih.gov/123/',
+                 'abstract': 'Example abstract.', 'material_status': 'abstract'}
         calls = []
         def analyze(pages):
             calls.append(1)
@@ -133,6 +135,8 @@ class ApiMigrationTests(unittest.TestCase):
                     page.goto(base)
                     page.get_by_placeholder('输入 PubMed 检索词').fill('sleep')
                     page.get_by_role('button', name='检索文献').click()
+                    page.get_by_text('查看摘要').click()
+                    self.assertTrue(page.get_by_text('Example abstract.').is_visible())
                     page.get_by_role('button', name='选择此论文精读').click()
                     self.assertIn('123', page.locator('.selected').inner_text())
                     page.locator('input[type=file]').set_input_files({'name': 'sample.pdf', 'mimeType': 'application/pdf', 'buffer': self.pdf})

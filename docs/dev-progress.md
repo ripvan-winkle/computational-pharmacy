@@ -107,3 +107,8 @@
 - 新增 React/TS/Vite 页面，与 FastAPI 候选服务对接，覆盖检索、选文、上传、实时事件、刷新恢复、证据定位与历史回放；构建后候选服务提供本地静态资源，未构建时回退旧页面。保留原入口及旧页面，不切换默认服务。
 - `cd frontend && npm run build` 通过；`NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -v test_app test_api`：24/24 通过，含旧页面浏览器回归和 React/FastAPI 本机 Chromium 链路（临时库、合成 PDF、模拟检索与模型），覆盖 analysis 时刷新、仅一次调用、原文高亮及回放。Tesseract 仍有语言参数警告。
 - 新增 requirements-dev.txt 与 README 安装 Chromium、构建和完整测试命令。首次 npm 安装因原默认缓存权限不足失败，使用 /private/tmp 缓存成功；没有更改系统缓存。未验证真实模型、候选 React 断网冷启动、旧真实库迁移、React 各项异常和所有原页面交互；T02/T04 仍为部分通过，等待独立验收。
+
+## M2 T05：PubMed 摘要分级（部分通过）
+
+- 检索增加 PubMed XML 摘要读取，区分摘要、仅题录与历史记录摘要状态未知；缺失记录或 XML 格式错误明确报错，不冒充全文。两套界面均支持查看摘要。
+- 单元与浏览器相关回归 3/3 通过；真实公开 `39377163[uid]` 返回摘要长度 1901 字符。首次沙箱内连接遇 TLS EOF，沙箱外重试成功。筛选、去重、完整材料分级和复杂文献类型仍未验收，T05 部分通过。
