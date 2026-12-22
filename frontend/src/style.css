@@ -1,3 +1,72 @@
-body{font:16px system-ui;background:#f4f7fb;color:#203147;margin:0}main{max-width:1000px;margin:2rem auto;padding:0 1rem}section{background:white;border-radius:14px;padding:1.5rem;margin:1rem 0;box-shadow:0 4px 20px #2031470d}input{padding:.8rem;max-width:90%;border:1px solid #bbc7d4;border-radius:8px}button{padding:.7rem;border:0;border-radius:8px;background:#245bb2;color:white;cursor:pointer;margin:.2rem}button:disabled{opacity:.5}li{margin:1rem 0}.history{background:#e5edf9;color:#213d67}.selected{padding:1rem;background:#eef4fb}.pdf-scroll{max-width:100%;overflow:auto}.page{position:relative}.page canvas{display:block}.mark{position:absolute;pointer-events:none;border:2px solid #de8c00;background:#ffc50044;box-sizing:border-box}blockquote{border-left:3px solid #8ba9d3;padding-left:1em;margin-left:0}a{color:#245bb2}
-
-.workflow-graph{height:180px;border:1px solid #bbc7d4;border-radius:8px}select{padding:.6rem;max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+:root {
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --color-primary: #005ce6;
+  --color-primary-soft: #eaf4ff;
+  --color-bg: #fff;
+  --color-bg-subtle: #f8f9fa;
+  --color-text: #111827;
+  --color-text-muted: #64748b;
+  --color-border: #e6edf5;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, .06);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--color-bg); color: var(--color-text); font: 14px/22px var(--font-sans); -webkit-font-smoothing: antialiased; }
+.research-workspace { max-width: 1200px; margin: 0 auto; padding: var(--space-5); overflow-wrap: anywhere; }
+.workspace-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: 8px 0 24px; border-bottom: 1px solid var(--color-border); }
+.workspace-header h1 { margin: 0; color: #0f172a; font-size: 24px; line-height: 32px; font-weight: 600; }
+.workspace-header p { margin: 4px 0 0; color: var(--color-text-muted); }
+.workspace-link { flex-shrink: 0; font-weight: 500; }
+.research-workspace a { color: var(--color-primary); text-decoration: none; }
+.research-workspace a:hover { color: #1677ff; text-decoration: underline; }
+.workspace-section { min-width: 0; margin-top: var(--space-5); padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg); box-shadow: var(--shadow-card); }
+.workspace-section h2 { margin: 0 0 var(--space-4); color: #0f172a; font-size: 16px; line-height: 24px; font-weight: 600; }
+.workspace-section h3 { margin: 24px 0 8px; color: #0f172a; font-size: 14px; line-height: 22px; font-weight: 600; }
+.workspace-section p { margin: 8px 0; }
+.workspace-section > p:first-of-type { color: #475569; }
+.research-workspace .ant-btn { margin: 4px 8px 4px 0; }
+.research-workspace .ant-btn.history { height: auto; min-height: 32px; max-width: 100%; white-space: normal; text-align: left; }
+.research-workspace .ant-btn:focus-visible, .research-workspace a:focus-visible, .research-workspace summary:focus-visible, .research-workspace select:focus-visible, .research-workspace input:focus-visible { outline: 2px solid #1677ff; outline-offset: 2px; }
+.search-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.search-form .ant-input { flex: 1 1 280px; min-width: 0; }
+.search-form .ant-btn { margin: 0; }
+.research-workspace label { color: #334155; }
+.research-workspace label > .ant-input { width: min(100%, 360px); margin: 4px 8px 4px 0; }
+.research-workspace select, .research-workspace input[type="file"] { max-width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: #fff; color: var(--color-text); font: inherit; }
+.research-workspace select:disabled, .research-workspace input:disabled { color: #94a3b8; background: #f8f9fa; cursor: not-allowed; }
+.research-workspace input[type="file"] { margin: 4px 8px 4px 0; }
+.research-workspace ol { margin: 16px 0; padding-left: 24px; }
+.research-workspace li { padding: 12px 0; border-bottom: 1px solid #f1f5f9; }
+.research-workspace li > a { font-weight: 600; }
+.research-workspace li > div { margin: 4px 0; color: var(--color-text-muted); font-size: 12px; line-height: 18px; }
+.research-workspace details { margin: 12px 0; }
+.research-workspace summary { width: fit-content; cursor: pointer; color: var(--color-primary); font-weight: 500; }
+.research-workspace .selected { padding: 12px 16px; border: 1px solid #d7e8fb; border-radius: var(--radius-md); background: #f2f7ff; color: #334155; }
+.research-workspace fieldset { min-width: 0; margin: 16px 0; padding: 12px 16px; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.research-workspace legend { padding: 0 4px; color: #334155; font-weight: 600; }
+.workflow-panel > label:not(:has(input[type="checkbox"])), .workflow-panel fieldset > label { display: inline-flex; flex-direction: column; align-items: stretch; vertical-align: top; width: 220px; max-width: 100%; gap: 4px; margin: 4px 12px 4px 0; }
+.workflow-panel > label:has(input[type="checkbox"]) { display: inline-flex; align-items: center; gap: 8px; margin: 26px 12px 4px 0; }
+.workflow-panel > label .ant-input, .workflow-panel fieldset > label .ant-input { width: 100%; margin: 0; }
+.workflow-panel > .ant-btn, .workflow-panel fieldset > .ant-btn { vertical-align: bottom; }
+.workflow-panel > label:has(#agent-question) { display: flex; width: min(100%, 640px); }
+.workflow-panel #agent-question { width: min(100%, 640px); }
+.workflow-panel input[type="checkbox"] { accent-color: var(--color-primary); }
+.workflow-graph { height: 180px; margin: 16px 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; }
+.research-workspace article { padding: 12px 0; border-bottom: 1px solid #f1f5f9; }
+.research-workspace blockquote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid #b7dcff; background: #f8f9fa; color: #334155; }
+.table-scroll { max-width: 100%; overflow-x: auto; }
+.research-workspace table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.research-workspace th, .research-workspace td { min-width: 110px; padding: 10px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--color-border); }
+.research-workspace th { background: #f8f9fa; color: #334155; font-weight: 600; }
+.pdf-scroll { max-width: 100%; overflow: auto; }
+.page { position: relative; }
+.page canvas { display: block; }
+.mark { position: absolute; pointer-events: none; border: 2px solid #de8c00; background: #ffc50044; box-sizing: border-box; }
+.research-workspace pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 820px) { .research-workspace { padding: 16px; } }
+@media (max-width: 600px) { .research-workspace { padding: 12px; } .workspace-header { align-items: flex-start; flex-direction: column; gap: 8px; } .workspace-section { padding: 16px; } .workflow-panel > label:not(:has(input[type="checkbox"])), .workflow-panel fieldset > label { display: flex; width: 100%; } .workflow-panel > label:has(input[type="checkbox"]) { margin-top: 8px; } .research-workspace label > .ant-input, .workflow-panel select { width: 100%; margin-right: 0; } .search-form .ant-input { flex-basis: 100%; } }

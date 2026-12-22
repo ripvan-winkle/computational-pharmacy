@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
+import {Button} from 'antd';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
@@ -33,7 +34,7 @@ export function PdfViewer({documentId,page,rects,width,height,precision,focusKey
  const rectsValid=width>0&&height>0&&rects.length>0&&rects.every(r=>r.length===4&&r.every(Number.isFinite)&&r[0]>=0&&r[1]>=0&&r[2]>r[0]&&r[3]>r[1]&&r[2]<=width&&r[3]<=height);
  const geometryMatches=!!currentSize&&Math.abs(currentSize.width/currentSize.height-width/height)<0.015;
  useEffect(()=>{const key=`${documentId}:${focusKey}`;if(currentSize&&rectsValid&&geometryMatches&&focused.current!==key){const mark=container.current?.querySelector('.mark');if(mark){mark.scrollIntoView({block:'center',inline:'nearest'});focused.current=key}}},[documentId,focusKey,currentSize,rectsValid,geometryMatches]);
- return <div ref={container}><p>PDF 第 {page} 页{precision==='block'?' · 文本块定位，需核对':''}</p><button onClick={()=>setScale(s=>Math.max(.75,s-.25))} disabled={scale<=.75}>缩小</button><button onClick={()=>setScale(s=>Math.min(2,s+.25))} disabled={scale>=2}>放大</button><span> {Math.round(scale*100)}%</span>
+ return <div ref={container}><p>PDF 第 {page} 页{precision==='block'?' · 文本块定位，需核对':''}</p><Button onClick={()=>setScale(s=>Math.max(.75,s-.25))} disabled={scale<=.75}>缩小</Button><Button onClick={()=>setScale(s=>Math.min(2,s+.25))} disabled={scale>=2}>放大</Button><span> {Math.round(scale*100)}%</span>
  {error&&<p role="alert">{error}</p>}{currentSize&&(!rectsValid||!geometryMatches)&&<p role="alert">引用位置无法可靠映射到页面，请人工核对。</p>}
  <div className="pdf-scroll"><div className="page" style={currentSize?{width:currentSize.width,height:currentSize.height}:undefined}><canvas key={renderKey} ref={canvas} data-ready={!!currentSize} style={{visibility:currentSize?'visible':'hidden'}}/>{currentSize&&rectsValid&&geometryMatches&&rects.map((r,i)=><div key={i} className="mark" style={{left:r[0]/width*100+'%',top:r[1]/height*100+'%',width:(r[2]-r[0])/width*100+'%',height:(r[3]-r[1])/height*100+'%'}}/>)}</div></div>
  </div>;
