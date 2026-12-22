@@ -101,7 +101,7 @@ def search(query):
     base = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'
     params = urllib.parse.urlencode({'db':'pubmed','term':query,'retmode':'json','retmax':10})
     with urllib.request.urlopen(base + 'esearch.fcgi?' + params, timeout=20) as response:
-        ids = json.load(response)['esearchresult']['idlist']
+        ids = list(dict.fromkeys(json.load(response)['esearchresult']['idlist']))
     if not ids:
         return []
     params = urllib.parse.urlencode({'db':'pubmed','id':','.join(ids),'retmode':'json'})

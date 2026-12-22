@@ -117,3 +117,8 @@
 
 - 更换文件或发起新读取时清除现场旧报告、页图、高亮、覆盖和事件，历史仍保留；执行期间查看回放不被新结果完成时自动覆盖。回放上一步隐藏原文和高亮，前进需重新点开，退出也清除定位。
 - `cd frontend && npm run build` 通过；`NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -v test_api.ApiMigrationTests.test_react_candidate_workflow_and_replay` 通过：临时库、模拟模型，覆盖 A 成功后 B、执行中查看 A、损坏文件失败不残留旧结果、回放退/前/退出、从回放发起新任务及历史仍可访问。首次测试因定位器命中两个错误文本而失败，已修正测试定位后通过；真实模型需独立复验。
+
+## M2 T05：去重与列表筛选（部分通过）
+
+- PubMed PMID 按原顺序去重；React 候选页面支持按题名、期刊、日期或 PMID 筛选当前列表，切换检索和历史列表时清空筛选。历史列表由 run_id 保持版本。
+- `cd frontend && npm run build` 通过；`NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -v test_app.ReadingTests.test_pubmed_abstract_and_metadata_levels test_api.ApiMigrationTests.test_react_candidate_workflow_and_replay`：2/2 通过，模拟数据与临时库。原旧页面未加筛选；完整 T05 尚需真实多条记录及边界验收。

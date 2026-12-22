@@ -30,7 +30,7 @@ class ReadingTests(unittest.TestCase):
             self.assertNotIn('OTHER', os.environ)
 
     def test_pubmed_abstract_and_metadata_levels(self):
-        search_result = {'esearchresult': {'idlist': ['1', '2']}}
+        search_result = {'esearchresult': {'idlist': ['1', '2', '1']}}
         summary = {'result': {'1': {'title': 'Paper 1'}, '2': {'title': 'Paper 2'}}}
         xml = b'''<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>1</PMID>
             <Article><Abstract><AbstractText Label="RESULTS">Twenty <i>participants</i>.</AbstractText></Abstract></Article>
@@ -39,6 +39,7 @@ class ReadingTests(unittest.TestCase):
         responses = [FakeResponse(json.dumps(search_result).encode()), FakeResponse(json.dumps(summary).encode()), FakeResponse(xml)]
         with patch('urllib.request.urlopen', side_effect=responses):
             papers = app.search('test')
+        self.assertEqual([p['pmid'] for p in papers], ['1', '2'])
         self.assertEqual(papers[0]['material_status'], 'abstract')
         self.assertEqual(papers[0]['abstract'], 'RESULTS: Twenty participants.')
         self.assertEqual(papers[1]['material_status'], 'metadata_only')
