@@ -468,6 +468,56 @@ class ReadingTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS') == '1', 'Set NB_BROWSER_TESTS=1 to run Chromium tests')
+    def test_browser_refresh_before_first_event(self):
+        from playwright.sync_api import sync_playwright
+        model_entered, finish_model = threading.Event(), threading.Event()
+        first_stream, release_stream = threading.Event(), threading.Event()
+        streams, calls = [], []
+        original_get = app.Handler.do_GET
+        def delayed_get(handler):
+            if handler.path.startswith('/executions/') and handler.path.endswith('/events'):
+                streams.append(1)
+                if len(streams) == 1:
+                    first_stream.set()
+                    release_stream.wait(10)
+            return original_get(handler)
+        def model(pages):
+            calls.append(1)
+            model_entered.set()
+            if not finish_model.wait(10): raise RuntimeError('timeout')
+            return ([{'claim': 'Sleep was reported.', 'quote': 'Participants slept for seven hours after treatment.',
+                      'page': 1, 'rect': pages[0]['blocks'][0]['rect'], 'width': 595, 'height': 842, 'origin': 'text'}], False)
+        server = app.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with patch.object(app.Handler, 'do_GET', delayed_get), patch('app.analyze_pages', side_effect=model), sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                page = browser.new_page()
+                page.goto('http://127.0.0.1:%d/' % server.server_port)
+                page.locator('#pdf').set_input_files({'name': 'test.pdf', 'mimeType': 'application/pdf', 'buffer': self.pdf})
+                page.locator('#read').click()
+                self.assertTrue(model_entered.wait(3))
+                self.assertTrue(first_stream.wait(3))
+                active = page.evaluate("localStorage.getItem('nb-active-execution')")
+                self.assertTrue(active)
+                page.reload()
+                page.wait_for_function("document.querySelector('#events').textContent.includes('analysis')")
+                self.assertEqual(page.evaluate("localStorage.getItem('nb-active-execution')"), active)
+                self.assertGreaterEqual(len(streams), 2)
+                finish_model.set()
+                page.wait_for_function("document.querySelector('#read-status').textContent.includes('现场结果')")
+                self.assertEqual(len(calls), 1)
+                self.assertIsNone(page.evaluate("localStorage.getItem('nb-active-execution')"))
+                browser.close()
+        finally:
+            finish_model.set()
+            release_stream.set()
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
     def test_identity_mismatch_requires_confirmation(self):
         selected = {'paper': {'title':'A different paper title','pmid':'123'}, 'query':'sleep', 'run_id':1}
         with patch('app.analyze_pages') as model:

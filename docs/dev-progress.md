@@ -90,3 +90,8 @@
 
 - SQLite 新增版本 1 标记和更高版本保护；旧库增量建表并保留记录，新增不依赖密钥的 `/health`。README 补充停止、备份与副本迁移说明。
 - `python3 -B -m unittest -v test_app.ReadingTests.test_legacy_database_migration_preserves_history test_app.ReadingTests.test_http_workflow_and_offline_replay`：2/2 通过，临时旧结构库中数据保留、重复打开不重复记录、更高版本拒绝。未在真实历史库执行迁移；React、TypeScript、Vite 和 FastAPI 迁移仍未完成，T02 部分通过。
+
+## M1 T03：页面刷新保护
+
+- 页面离开期间忽略旧 EventSource 的错误和消息，避免旧页面在卸载时清除仍需恢复的 ID；恢复显示时重置标志。卸载时的 CLOSED 是否是 Lead 所见间歇问题的唯一根因尚未证明。
+- `NB_BROWSER_TESTS=1 python3 -B -m unittest -v test_app.ReadingTests.test_browser_refresh_before_first_event test_app.ReadingTests.test_browser_refresh_resume_and_stream_close test_app.ReadingTests.test_browser_invalid_run_and_temporary_disconnect`：3/3 通过。首例服务端确定性延迟首个 SSE 响应，刷新后恢复同一 ID、只调用一次模拟模型；其余覆盖已收到事件后刷新、失败关闭、失效 ID 和临时断线。真实模型间歇问题仍需 Lead 独立复验。
