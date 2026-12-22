@@ -31,3 +31,9 @@
 - 在仓库根目录运行 `python3 -m venv .venv`、`.venv/bin/python -m pip install -r requirements.txt`、`.venv/bin/python -B -m unittest -v test_app`。启动用 `.venv/bin/python app.py`，使用本机 127.0.0.1:8765。SQLite 自动初始化。扫描样例另需 Tesseract、eng、chi_sim 及正确的 TESSDATA_PREFIX。
 - 云端没有 Mac 的 .env、历史库、PDF、截图或原始需求附件属于预期。继续做混合页 OCR、数字与单位组别校验、选文请求头及异常 HTTP 回归、T02–T04 与后续任务。使用临时库、生成的测试 PDF 和明确标注的模拟响应。真实模型仅用安全注入的后端配置或留待 Mac 复验。缺凭据只阻塞对应验证。
 - 每个可验证增量都更新本文件、测试并提交到开发分支，具备权限时同步远端并核对提交号。工作区切换前确认远端可恢复。不要提交本地材料或密钥。
+
+## M1-R1：证据状态（2026-12-22）
+
+- 基线 `628d717`，工作区干净，创建 `codex/m1-recovery`；基线 `python3 -B -m unittest -v test_app` 8/8 通过。
+- 引文匹配与结论可靠性分开记录：匹配引文的模型结论统一标记 `needs_review`，界面明确提示人工核对；数字不在引文中仍拒绝。单位、组别和数字对应关系未实现自动判定，不能声称自动核实。
+- `python3 -B -m unittest -v test_app.ReadingTests.test_model_structure_and_numeric_conflicts test_app.ReadingTests.test_matching_quote_does_not_verify_semantics test_app.ReadingTests.test_reading_persists_verified_quote_and_page`：3/3 通过，模拟模型及临时库；含不同单位、组别互换、数字错误对应和一致例子。真实模型与浏览器未测。

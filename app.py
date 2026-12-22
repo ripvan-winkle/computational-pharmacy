@@ -262,7 +262,8 @@ def analyze_pages(pages):
             source = selected[idx]
             page = pages[source['page']-1]
             block = next(b for b in page['blocks'] if b['text'] == chunks[idx]['text'] or b['text'].startswith(chunks[idx]['text']))
-            verified.append({'claim':finding['claim'],'quote':quote,'page':source['page'],'rect':block['rect'],'width':page['width'],'height':page['height'],'origin':page['origin']})
+            verified.append({'claim':finding['claim'],'quote':quote,'page':source['page'],'rect':block['rect'],'width':page['width'],'height':page['height'],'origin':page['origin'],
+                             'quote_status':'matched', 'claim_status':'needs_review'})
     if not verified: raise ValueError('模型未返回可核对的引用，请重试')
     return verified, len(chunks) > len(selected)
 

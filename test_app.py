@@ -93,6 +93,21 @@ class ReadingTests(unittest.TestCase):
             run([{'claim': 'Sample size was 9999', 'chunk_id': 0, 'quote': quote}])
         verified, _ = run([{'claim': 'Sample size was 20', 'chunk_id': 0, 'quote': quote}])
         self.assertEqual(len(verified), 1)
+        self.assertEqual(verified[0]['quote_status'], 'matched')
+        self.assertEqual(verified[0]['claim_status'], 'needs_review')
+
+    def test_matching_quote_does_not_verify_semantics(self):
+        quote = 'Group A received 20 mg and group B received 10 mg.'
+        pages = [{'page': 1, 'blocks': [{'text': quote, 'rect': [0, 0, 100, 10]}],
+                  'width': 100, 'height': 100, 'origin': 'text'}]
+        claims = ['Group A received 20 g.', 'Group A received 10 mg and group B received 20 mg.',
+                  'Group B received 20 mg.', 'Group A received 20 mg.']
+        payload = {'choices': [{'message': {'content': json.dumps({'findings': [
+            {'claim': claim, 'chunk_id': 0, 'quote': quote} for claim in claims]})}}]}
+        with patch.dict(os.environ, {'NB_API_KEY': 'test'}), patch('urllib.request.urlopen', return_value=FakeResponse(json.dumps(payload).encode())):
+            findings, _ = app.analyze_pages(pages)
+        self.assertEqual(len(findings), len(claims))
+        self.assertTrue(all(f['quote_status'] == 'matched' and f['claim_status'] == 'needs_review' for f in findings))
 
     def test_missing_key_and_invalid_pdf(self):
         with patch.dict(os.environ, {}, clear=True):
