@@ -682,7 +682,7 @@ class ApiMigrationTests(unittest.TestCase):
                     page.wait_for_function("document.querySelector('.page canvas')?.dataset.ready === 'true'")
                     self.assertGreater(page.locator('.page canvas').bounding_box()['width'], original_width)
                     self.assertEqual(page.locator('.mark').count(), 1)
-                    page.get_by_text('历史检索').click()
+                    page.locator('summary').get_by_text('历史检索', exact=True).click()
                     page.get_by_role('button', name='sleep ·', exact=False).click()
                     page.get_by_role('button', name='sample.pdf ·', exact=False).click()
                     for _ in range(5): page.get_by_role('button', name='下一步').click()
