@@ -322,6 +322,12 @@ class ReadingTests(unittest.TestCase):
                     report = json.loads(db.execute('SELECT report FROM readings ORDER BY rowid DESC LIMIT 1').fetchone()[0])
                 self.assertEqual(report['selected']['paper']['pmid'], '77')
                 self.assertEqual(str(report['selected']['run_id']), requests[-1].headers['x-run-id'])
+                live_events = page.locator('#events').inner_text()
+                self.assertIn('execution · completed', live_events)
+                page.locator('#readings button').first.click()
+                for _ in range(5):
+                    page.locator('#next').click()
+                self.assertEqual(page.locator('#events').inner_text(), live_events)
                 browser.close()
         finally:
             server.shutdown()
@@ -420,7 +426,7 @@ class ReadingTests(unittest.TestCase):
                 with urllib.request.urlopen(base+'/page/'+report['id']+'/1') as response:
                     self.assertTrue(response.read().startswith(b'\x89PNG'))
             self.assertEqual(recorded['selected']['paper']['pmid'], '123')
-            self.assertEqual(recorded['events'], report['events'])
+            self.assertEqual(recorded['events'], app.execution_events(report['execution_id']))
         finally:
             server.shutdown()
             server.server_close()

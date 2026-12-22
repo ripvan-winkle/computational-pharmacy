@@ -70,3 +70,8 @@
 - 同一数据库通过本机文件锁限制单服务；启动时将此前残留 running 任务标记为中断失败。该恢复只在主程序启动路径运行，运行时杀进程恢复尚未做真实进程级测试。
 - `NB_BROWSER_TESTS=1 python3 -B -m unittest -v test_app`：17/17 通过，含本机 Chromium、临时库及模拟模型；验证刷新后仅一次模型调用、成功/失败各关闭事件流、选文隔离、重启恢复逻辑与锁。OCR 环境有 Tesseract 参数警告。
 - 未完成：真实模型、真实浏览器在线及离线冷启动验收；SSE 心跳、attempt、并发及取消；报告完成后仍显示旧版合成事件，实时与回放尚未共用渲染。T03 仍为部分通过。
+
+## M1 T03：现场与回放事件一致（部分通过）
+
+- `/readings` 对有执行记录的报告返回实际持久化事件；现场与回放共用事件渲染，旧记录无执行事件时仍显示原历史步骤。原报告数据未迁移或覆盖。
+- 首次前端回归因 JavaScript 分号遗漏失败，已定位修复。`NB_BROWSER_TESTS=1 python3 -B -m unittest -v test_app.ReadingTests.test_browser_refresh_resume_and_stream_close test_app.ReadingTests.test_browser_selection_isolation test_app.ReadingTests.test_http_workflow_and_offline_replay` 修复后 3/3 通过；增加现场与逐步回放事件文本一致的浏览器断言并单独复测通过。均为临时库、模拟模型，真实离线场景仍待验证。

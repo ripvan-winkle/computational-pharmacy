@@ -163,7 +163,14 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == '/readings':
             with connect() as db:
                 rows = db.execute('SELECT id,filename,report,created FROM readings ORDER BY created DESC').fetchall()
-            self.send_json([{'id':i,'filename':n,'report':json.loads(r),'created':t} for i,n,r,t in rows])
+            readings = []
+            for i, n, r, t in rows:
+                report = json.loads(r)
+                recorded = execution_events(report.get('execution_id', ''))
+                if recorded:
+                    report['events'] = recorded
+                readings.append({'id': i, 'filename': n, 'report': report, 'created': t})
+            self.send_json(readings)
         elif self.path.startswith('/page/'):
             try:
                 _, _, doc_id, page = self.path.split('/')
