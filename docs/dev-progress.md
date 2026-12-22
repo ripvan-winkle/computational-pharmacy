@@ -75,3 +75,8 @@
 
 - `/readings` 对有执行记录的报告返回实际持久化事件；现场与回放共用事件渲染，旧记录无执行事件时仍显示原历史步骤。原报告数据未迁移或覆盖。
 - 首次前端回归因 JavaScript 分号遗漏失败，已定位修复。`NB_BROWSER_TESTS=1 python3 -B -m unittest -v test_app.ReadingTests.test_browser_refresh_resume_and_stream_close test_app.ReadingTests.test_browser_selection_isolation test_app.ReadingTests.test_http_workflow_and_offline_replay` 修复后 3/3 通过；增加现场与逐步回放事件文本一致的浏览器断言并单独复测通过。均为临时库、模拟模型，真实离线场景仍待验证。
+
+## M1 T03：失效执行 ID 与断线恢复
+
+- EventSource 永久关闭时退出恢复、提示重新提交并释放按钮；可重连错误继续等待浏览器重连。清除执行 ID 时先比对，避免旧任务删除其他标签页写入的新 ID。
+- `NB_BROWSER_TESTS=1 python3 -B -m unittest -v test_app.ReadingTests.test_browser_invalid_run_and_temporary_disconnect`：通过。真实 Chromium、临时库、模拟模型：不存在的 UUID 返回 400 后释放按钮、不自动提交；拦截并中断首个 SSE 连接后自动重连并成功完成，仅一次模型调用；旧 ID 清理不删除新 ID。并发标签页完整交互及真实网络故障仍待独立验收。

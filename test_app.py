@@ -381,6 +381,64 @@ class ReadingTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS') == '1', 'Set NB_BROWSER_TESTS=1 to run Chromium tests')
+    def test_browser_invalid_run_and_temporary_disconnect(self):
+        from playwright.sync_api import sync_playwright
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+        def model(pages):
+            calls.append(1)
+            entered.set()
+            if not release.wait(10): raise RuntimeError('timeout')
+            return ([{'claim': 'Sleep was reported.', 'quote': 'Participants slept for seven hours after treatment.',
+                      'page': 1, 'rect': pages[0]['blocks'][0]['rect'], 'width': 595, 'height': 842, 'origin': 'text'}], False)
+        server = app.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with patch('app.analyze_pages', side_effect=model), sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                page = browser.new_page()
+                page.add_init_script("""const OriginalEventSource=window.EventSource;
+                    window.EventSource=class extends OriginalEventSource {
+                      constructor(...args){super(...args); window.lastStream=this}
+                    };""")
+                page.goto('http://127.0.0.1:%d/' % server.server_port)
+                page.evaluate("localStorage.setItem('nb-active-execution','00000000-0000-4000-8000-000000000000')")
+                page.reload()
+                page.wait_for_function("document.querySelector('#read-status').textContent.includes('无法恢复')")
+                self.assertFalse(page.locator('#read').is_disabled())
+                self.assertIsNone(page.evaluate("localStorage.getItem('nb-active-execution')"))
+                self.assertEqual(calls, [])
+                attempts = []
+                def interrupt_once(route):
+                    attempts.append(1)
+                    if len(attempts) == 1:
+                        route.abort('connectionreset')
+                    else:
+                        route.continue_()
+                page.route('**/executions/*/events', interrupt_once)
+                page.locator('#pdf').set_input_files({'name': 'test.pdf', 'mimeType': 'application/pdf', 'buffer': self.pdf})
+                page.locator('#read').click()
+                self.assertTrue(entered.wait(3))
+                page.wait_for_function("document.querySelector('#read-status').textContent.includes('正在尝试恢复')")
+                self.assertIsNotNone(page.evaluate("localStorage.getItem('nb-active-execution')"))
+                page.wait_for_function("window.lastStream && window.lastStream.readyState === EventSource.OPEN")
+                self.assertGreaterEqual(len(attempts), 2)
+                release.set()
+                page.wait_for_function("document.querySelector('#read-status').textContent.includes('现场结果')")
+                self.assertEqual(len(calls), 1)
+                self.assertIsNone(page.evaluate("localStorage.getItem('nb-active-execution')"))
+                page.evaluate("localStorage.setItem('nb-active-execution','newer')")
+                page.evaluate("clearActive('older')")
+                self.assertEqual(page.evaluate("localStorage.getItem('nb-active-execution')"), 'newer')
+                browser.close()
+        finally:
+            release.set()
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
     def test_identity_mismatch_requires_confirmation(self):
         selected = {'paper': {'title':'A different paper title','pmid':'123'}, 'query':'sleep', 'run_id':1}
         with patch('app.analyze_pages') as model:
