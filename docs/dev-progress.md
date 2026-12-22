@@ -85,3 +85,8 @@
 
 - 新报告记录提取文本块总数、实际发送块数、超长截断块数及每块字符上限；界面明确这些数字不代表完整全文覆盖。旧报告保持兼容。修正未超过 100 块但单块超过 2000 字符时未标记截断的问题。
 - `NB_BROWSER_TESTS=1 python3 -B -m unittest -v test_app.ReadingTests.test_coverage_reports_block_limit_and_per_block_clipping test_app.ReadingTests.test_browser_selection_isolation`：2/2 通过，临时数据及模拟模型；不代表已实现全文分段或 T08。
+
+## M1 T02：数据库版本和健康检查（部分通过）
+
+- SQLite 新增版本 1 标记和更高版本保护；旧库增量建表并保留记录，新增不依赖密钥的 `/health`。README 补充停止、备份与副本迁移说明。
+- `python3 -B -m unittest -v test_app.ReadingTests.test_legacy_database_migration_preserves_history test_app.ReadingTests.test_http_workflow_and_offline_replay`：2/2 通过，临时旧结构库中数据保留、重复打开不重复记录、更高版本拒绝。未在真实历史库执行迁移；React、TypeScript、Vite 和 FastAPI 迁移仍未完成，T02 部分通过。

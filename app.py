@@ -19,6 +19,7 @@ import fitz
 ROOT = Path(__file__).parent
 DB = ROOT / 'nb.sqlite3'
 DATA = ROOT / 'data'
+SCHEMA_VERSION = 1
 
 def load_config(path=ROOT / '.env'):
     """Read only the application's settings, without evaluating shell syntax."""
@@ -36,11 +37,18 @@ def load_config(path=ROOT / '.env'):
 
 def connect():
     db = sqlite3.connect(DB)
+    version = db.execute('PRAGMA user_version').fetchone()[0]
+    if version > SCHEMA_VERSION:
+        db.close()
+        raise RuntimeError('数据库版本高于此应用支持的版本')
     db.execute('CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, query TEXT, result TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP)')
     db.execute('CREATE TABLE IF NOT EXISTS readings (id TEXT PRIMARY KEY, filename TEXT, report TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP)')
     db.execute('CREATE TABLE IF NOT EXISTS workflow_events (reading_id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY(reading_id, seq))')
     db.execute('CREATE TABLE IF NOT EXISTS execution_runs (id TEXT PRIMARY KEY, input_snapshot TEXT NOT NULL, status TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP)')
     db.execute('CREATE TABLE IF NOT EXISTS execution_events (run_id TEXT NOT NULL, seq INTEGER NOT NULL, stage TEXT NOT NULL, status TEXT NOT NULL, origin TEXT NOT NULL, summary TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(run_id, seq), FOREIGN KEY(run_id) REFERENCES execution_runs(id))')
+    if version < SCHEMA_VERSION:
+        db.execute('PRAGMA user_version = 1')
+    db.commit()
     return db
 
 def start_execution(filename, selected=None):
@@ -117,7 +125,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path == '/':
+        if self.path == '/health':
+            self.send_json({'status': 'ok', 'schema_version': SCHEMA_VERSION})
+        elif self.path == '/':
             data = (ROOT / 'index.html').read_bytes()
             self.send_response(200)
             self.send_header('Content-Type','text/html; charset=utf-8')

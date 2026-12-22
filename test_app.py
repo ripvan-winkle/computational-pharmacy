@@ -3,6 +3,7 @@ import http.client
 import json
 import os
 import tempfile
+import sqlite3
 import unittest
 import threading
 import urllib.request
@@ -27,6 +28,20 @@ class ReadingTests(unittest.TestCase):
             self.assertEqual(os.environ['NB_API_KEY'], 'example')
             self.assertEqual(os.environ['NB_MODEL'], 'shell-model')
             self.assertNotIn('OTHER', os.environ)
+
+    def test_legacy_database_migration_preserves_history(self):
+        with sqlite3.connect(app.DB) as db:
+            db.execute('CREATE TABLE runs (id INTEGER PRIMARY KEY, query TEXT, result TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP)')
+            db.execute('INSERT INTO runs(query,result) VALUES (?,?)', ('legacy', '[]'))
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT query,result FROM runs').fetchone(), ('legacy', '[]'))
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], app.SCHEMA_VERSION)
+            self.assertIsNotNone(db.execute("SELECT name FROM sqlite_master WHERE name='execution_events'").fetchone())
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM runs').fetchone()[0], 1)
+            db.execute('PRAGMA user_version = 999')
+        with self.assertRaisesRegex(RuntimeError, '数据库版本高于'):
+            app.connect()
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -471,6 +486,8 @@ class ReadingTests(unittest.TestCase):
         thread.start()
         base = 'http://127.0.0.1:%d' % server.server_port
         try:
+            with urllib.request.urlopen(base + '/health') as response:
+                self.assertEqual(json.load(response), {'status': 'ok', 'schema_version': app.SCHEMA_VERSION})
             with patch('app.search', return_value=[paper]):
                 request = urllib.request.Request(base+'/search', data=json.dumps({'query':'sleep'}).encode(), headers={'Content-Type':'application/json'})
                 with urllib.request.urlopen(request) as response:
