@@ -387,6 +387,12 @@ def _read_pdf(raw, filename, selected, confirmed, execution_id):
         raise ValueError('无法确认 PDF 与选中的论文一致，请核对后确认继续')
     record_event(execution_id, 'analysis', 'running', 'cloud_model', '正在请求云端精读')
     findings, truncated = analyze_pages(pages)
+    all_blocks = [block for page in pages for block in page['blocks']]
+    sent_blocks = all_blocks[:100]
+    clipped_blocks = sum(len(block['text']) > 2000 for block in sent_blocks)
+    coverage = {'total_blocks': len(all_blocks), 'sent_blocks': len(sent_blocks),
+                'clipped_blocks': clipped_blocks, 'block_character_limit': 2000}
+    truncated = truncated or len(sent_blocks) < len(all_blocks) or clipped_blocks > 0
     record_event(execution_id, 'analysis', 'completed', 'cloud_model', '模型返回可核对的引文')
     doc_id = str(uuid.uuid4())
     DATA.mkdir(exist_ok=True)
@@ -409,7 +415,7 @@ def _read_pdf(raw, filename, selected, confirmed, execution_id):
     events.extend([{'stage':'PDF 上传','detail':filename},{'stage':'本地解析','detail':'共 '+str(len(pages))+' 页'},
                    {'stage':'云端精读','detail':'模型已返回要点'},
                    {'stage':'引用核对','detail':'已检查引文与提取文本一致'}])
-    report = {'id':doc_id,'execution_id':execution_id,'filename':filename,'findings':findings,'pages':len(pages),'truncated':truncated,'selected':selected,
+    report = {'id':doc_id,'execution_id':execution_id,'filename':filename,'findings':findings,'pages':len(pages),'truncated':truncated,'coverage':coverage,'selected':selected,
               'identity_status': 'matched' if matched else ('user_confirmed' if selected else 'not_selected'),
               'unreadable_pages':[p['page'] for p in pages if not p['blocks']],
               'ocr_failed_pages':[p['page'] for p in pages if p.get('ocr_failed')],

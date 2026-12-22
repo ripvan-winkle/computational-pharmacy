@@ -80,3 +80,8 @@
 
 - EventSource 永久关闭时退出恢复、提示重新提交并释放按钮；可重连错误继续等待浏览器重连。清除执行 ID 时先比对，避免旧任务删除其他标签页写入的新 ID。
 - `NB_BROWSER_TESTS=1 python3 -B -m unittest -v test_app.ReadingTests.test_browser_invalid_run_and_temporary_disconnect`：通过。真实 Chromium、临时库、模拟模型：不存在的 UUID 返回 400 后释放按钮、不自动提交；拦截并中断首个 SSE 连接后自动重连并成功完成，仅一次模型调用；旧 ID 清理不删除新 ID。并发标签页完整交互及真实网络故障仍待独立验收。
+
+## M1：分析覆盖提示
+
+- 新报告记录提取文本块总数、实际发送块数、超长截断块数及每块字符上限；界面明确这些数字不代表完整全文覆盖。旧报告保持兼容。修正未超过 100 块但单块超过 2000 字符时未标记截断的问题。
+- `NB_BROWSER_TESTS=1 python3 -B -m unittest -v test_app.ReadingTests.test_coverage_reports_block_limit_and_per_block_clipping test_app.ReadingTests.test_browser_selection_isolation`：2/2 通过，临时数据及模拟模型；不代表已实现全文分段或 T08。

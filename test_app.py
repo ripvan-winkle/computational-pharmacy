@@ -148,6 +148,20 @@ class ReadingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app.extract_pages(b'%PDF-invalid')
 
+    def test_coverage_reports_block_limit_and_per_block_clipping(self):
+        base = app.extract_pages(self.pdf)[0]
+        for count, length in ((1, 2001), (101, 20), (1, 20)):
+            page = dict(base, blocks=[{'text': 'x' * length, 'rect': [20, 20, 100, 30]} for _ in range(count)])
+            findings = [{'claim': 'Example', 'quote': 'x' * 8, 'page': 1, 'rect': [20, 20, 100, 30],
+                         'width': base['width'], 'height': base['height'], 'origin': 'text'}]
+            with self.subTest(count=count, length=length), patch('app.extract_pages', return_value=[page]), \
+                 patch('app.analyze_pages', return_value=(findings, False)):
+                report = app.read_pdf(self.pdf, 'sample.pdf')
+                self.assertEqual(report['coverage']['total_blocks'], count)
+                self.assertEqual(report['coverage']['sent_blocks'], min(count, 100))
+                self.assertEqual(report['coverage']['clipped_blocks'], int(length > 2000) * min(count, 100))
+                self.assertEqual(report['truncated'], count > 100 or length > 2000)
+
     def test_http_bad_model_responses_and_pdf_recover(self):
         server = app.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
