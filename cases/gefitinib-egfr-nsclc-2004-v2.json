@@ -1,0 +1,20 @@
+{
+  "id": "gefitinib-egfr-nsclc-2004-v2",
+  "schema_version": 2,
+  "synthetic": false,
+  "title": "吉非替尼、EGFR 与非小细胞肺癌：2004 年预存文献案例",
+  "source_url": "https://pubmed.ncbi.nlm.nih.gov/15118073/",
+  "cases": [
+    {
+      "id": "gefitinib-egfr-nsclc-15118073",
+      "compound": "gefitinib",
+      "compound_aliases": ["吉非替尼"],
+      "target": "EGFR",
+      "condition": "non-small-cell lung cancer",
+      "pmids": ["15118073"],
+      "applicability": "原研究关注非小细胞肺癌中的特定 EGFR 基因突变及对吉非替尼的响应；不得推广到未核实的患者或其他文献。",
+      "description": "该文研究了特定 EGFR 基因突变与吉非替尼响应的关联；仅为预存文献案例，不代表实时预测或个体治疗建议。",
+      "source_url": "https://pubmed.ncbi.nlm.nih.gov/15118073/"
+    }
+  ]
+}

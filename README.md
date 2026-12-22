@@ -50,7 +50,11 @@ cd ..
 
 ## 当前限制
 
-模型要点需要人工核对，引文匹配并不证明要点的科学结论正确。标题匹配失败后的用户确认仅代表人工确认，不是自动鉴定。复杂表格、混合扫描页、OCR 识别和旋转页面需要继续验证。没有联网时不能进行新检索或新精读。当前流程需要用户上传全文，支持实时阶段事件，但不流式显示模型正文；尚未自动获取全文或提供完整十部分报告。React、TypeScript、Vite 和 FastAPI 为候选迁移链路；LangGraph 尚未接入。
+模型要点需要人工核对，引文匹配并不证明要点的科学结论正确。标题匹配失败后的用户确认仅代表人工确认，不是自动鉴定。复杂表格、混合扫描页、OCR 识别和旋转页面需要继续验证。没有联网时不能进行新检索或新精读。当前流程需要用户上传全文，支持实时阶段事件，但不流式显示模型正文；尚未自动获取全文或提供完整十部分报告。React、TypeScript、Vite 和 FastAPI 为候选迁移链路，LangGraph 工作流面板为实验功能，真实浏览器和完整多轮流程尚未验收。自然语言提议会把用户问题发送给配置的模型，但不会发送全文，也不会自动执行；执行仍须后端检查材料和来源。
+
+预存案例集目前包含一条 [吉非替尼、EGFR 与非小细胞肺癌的公开文献案例（PMID 15118073）](https://pubmed.ncbi.nlm.nih.gov/15118073/)。化合物（gefitinib 或吉非替尼）与靶点 EGFR 分开填写；单独对照以化合物和疾病匹配唯一案例，组合精读必须匹配所选文献 PMID。案例集以清单中的哈希固定版本。它是文献对照，**不是实时预测或个体治疗建议**；没有匹配时不会生成候选或评分。
+
+实验性分段分析默认关闭。仅在了解额外模型调用和费用后，可在启动服务的环境中设置 `NB_BATCH_LIMIT` 为 1–10；该值限制单次执行最多发出的批次数。报告记录各批状态及对应页、文本块和字符范围；未处理、失败或无效输出不算成功覆盖。即使全部提取文本都已处理，也不能据此认定 PDF 内容完整提取或模型结论正确。中断后的进行中批次结果未知，不自动重试。此路径尚未进行真实模型及浏览器验收。
 
 安装开发依赖并运行完整测试（含 Chromium，需先按上面步骤构建页面）：
 
@@ -58,7 +62,7 @@ cd ..
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-dev.txt
 .venv/bin/python -m playwright install chromium
-NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -v test_app test_api
+NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -v test_app test_api test_quote_layouts test_workflow_router test_workflow_agent test_case_repository
 ```
 
 不设置 `NB_BROWSER_TESTS=1` 时浏览器测试会明确标记为跳过，不能当作浏览器验收通过。扫描测试还需要安装 Tesseract 和 `eng`、`chi_sim` 数据。
