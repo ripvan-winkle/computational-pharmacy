@@ -41,3 +41,9 @@
 ## M1-R1：HTTP 异常回归
 
 - `python3 -B -m unittest -v test_app.ReadingTests.test_http_bad_model_responses_and_pdf_recover` 通过：临时库及模拟模型下，findings=null、[null]、模型非法 JSON、损坏 PDF 均返回 400 和错误文本，错误报告未落库，随后有效请求返回 200。未调用真实模型。
+
+## M1-R1：扫描混合页 OCR
+
+- 对含大幅图片的文字页启用区域 OCR，保留原有文字；OCR 失败页单独标注并在界面提示正文可能缺失。OCR 引文仍为文本块定位，不能声称逐字定位。
+- `python3 -B -m unittest -v test_app`：12/12 通过。含合成英文扫描、扫描正文加文字页码、合成中文扫描和模拟 OCR 失败，页码与块坐标有界。Tesseract 发出语言模型参数兼容警告但完成识别；未测试真实复杂排版、旋转页或 10 处引文定位。
+- 图片面积阈值是启发式，较小扫描区域或矢量轮廓可能漏读，仍需真实论文与更多版式验收。

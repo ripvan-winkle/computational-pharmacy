@@ -153,6 +153,48 @@ class ReadingTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_ocr_scan_and_mixed_page(self):
+        source = fitz.open()
+        page = source.new_page(width=400, height=300)
+        page.insert_text((30, 100), 'Participants received treatment for seven days.', fontsize=18)
+        image = page.get_pixmap(matrix=fitz.Matrix(2, 2)).tobytes('png')
+        source.close()
+        doc = fitz.open()
+        for mixed in (False, True):
+            page = doc.new_page(width=400, height=300)
+            page.insert_image(page.rect, stream=image)
+            if mixed:
+                page.insert_text((190, 285), 'Page 2')
+        raw = doc.tobytes()
+        doc.close()
+        pages = app.extract_pages(raw)
+        for i, page in enumerate(pages, 1):
+            self.assertEqual(page['page'], i)
+            self.assertFalse(page['ocr_failed'])
+            body = next(b for b in page['blocks'] if 'Participants' in b['text'])
+            self.assertIn('treatment', body['text'])
+            self.assertTrue(0 <= body['rect'][0] < body['rect'][2] <= page['width'])
+        self.assertEqual(pages[1]['origin'], 'mixed')
+        with patch.object(fitz.Page, 'get_textpage_ocr', side_effect=RuntimeError('OCR unavailable')):
+            failed = app.extract_pages(raw)
+        self.assertTrue(all(p['ocr_failed'] for p in failed))
+        self.assertTrue(any('Page 2' in b['text'] for b in failed[1]['blocks']))
+
+    def test_ocr_chinese_scan(self):
+        source = fitz.open()
+        page = source.new_page(width=400, height=300)
+        page.insert_text((30, 100), '研究结果显示治疗有效', fontname='china-s', fontsize=22)
+        image = page.get_pixmap(matrix=fitz.Matrix(2, 2)).tobytes('png')
+        doc = fitz.open()
+        page = doc.new_page(width=400, height=300)
+        page.insert_image(page.rect, stream=image)
+        pages = app.extract_pages(doc.tobytes())
+        self.assertEqual(pages[0]['page'], 1)
+        self.assertIn('研究结果显示治疗有效', ' '.join(b['text'] for b in pages[0]['blocks']))
+        self.assertEqual(pages[0]['origin'], 'ocr')
+        source.close()
+        doc.close()
+
     def test_identity_mismatch_requires_confirmation(self):
         selected = {'paper': {'title':'A different paper title','pmid':'123'}, 'query':'sleep', 'run_id':1}
         with patch('app.analyze_pages') as model:

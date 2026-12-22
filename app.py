@@ -193,19 +193,25 @@ def extract_pages(raw):
             blocks = []
             origin = 'text'
             extracted = page.get_text('blocks', sort=True)
-            if not any(b[4].strip() for b in extracted):
+            has_text = any(b[4].strip() for b in extracted)
+            # OCR image areas on mixed pages too: selectable page numbers alone
+            # are not evidence that the scanned body was extracted.
+            has_large_image = any(rect.width * rect.height >= page.rect.width * page.rect.height * .05
+                                  for image in page.get_images() for rect in page.get_image_rects(image))
+            ocr_failed = False
+            if not has_text or has_large_image:
                 try:
                     tessdata = os.getenv('TESSDATA_PREFIX', '/opt/homebrew/share/tessdata')
-                    textpage = page.get_textpage_ocr(language='eng+chi_sim', tessdata=tessdata, full=True)
+                    textpage = page.get_textpage_ocr(language='eng+chi_sim', tessdata=tessdata, full=not has_text)
                     extracted = page.get_text('blocks', textpage=textpage, sort=True)
-                    origin = 'ocr'
+                    origin = 'mixed' if has_text else 'ocr'
                 except (RuntimeError, OSError, ValueError):
-                    extracted = []
+                    ocr_failed = True
             for block in extracted:
                 text = ' '.join(block[4].split())
                 if text:
                     blocks.append({'text': text, 'rect': list(block[:4])})
-            pages.append({'page': index + 1, 'blocks': blocks, 'width': page.rect.width, 'height': page.rect.height, 'origin': origin})
+            pages.append({'page': index + 1, 'blocks': blocks, 'width': page.rect.width, 'height': page.rect.height, 'origin': origin, 'ocr_failed': ocr_failed})
         doc.close()
     except fitz.FileDataError as exc:
         raise ValueError('无法读取 PDF') from exc
@@ -327,6 +333,7 @@ def _read_pdf(raw, filename, selected, confirmed, execution_id):
     report = {'id':doc_id,'execution_id':execution_id,'filename':filename,'findings':findings,'pages':len(pages),'truncated':truncated,'selected':selected,
               'identity_status': 'matched' if matched else ('user_confirmed' if selected else 'not_selected'),
               'unreadable_pages':[p['page'] for p in pages if not p['blocks']],
+              'ocr_failed_pages':[p['page'] for p in pages if p.get('ocr_failed')],
               'events':events}
     with connect() as db:
         db.execute('INSERT INTO readings(id,filename,report) VALUES (?,?,?)',(doc_id,filename,json.dumps(report,ensure_ascii=False)))
