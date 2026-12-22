@@ -37,3 +37,7 @@
 - 基线 `628d717`，工作区干净，创建 `codex/m1-recovery`；基线 `python3 -B -m unittest -v test_app` 8/8 通过。
 - 引文匹配与结论可靠性分开记录：匹配引文的模型结论统一标记 `needs_review`，界面明确提示人工核对；数字不在引文中仍拒绝。单位、组别和数字对应关系未实现自动判定，不能声称自动核实。
 - `python3 -B -m unittest -v test_app.ReadingTests.test_model_structure_and_numeric_conflicts test_app.ReadingTests.test_matching_quote_does_not_verify_semantics test_app.ReadingTests.test_reading_persists_verified_quote_and_page`：3/3 通过，模拟模型及临时库；含不同单位、组别互换、数字错误对应和一致例子。真实模型与浏览器未测。
+
+## M1-R1：HTTP 异常回归
+
+- `python3 -B -m unittest -v test_app.ReadingTests.test_http_bad_model_responses_and_pdf_recover` 通过：临时库及模拟模型下，findings=null、[null]、模型非法 JSON、损坏 PDF 均返回 400 和错误文本，错误报告未落库，随后有效请求返回 200。未调用真实模型。

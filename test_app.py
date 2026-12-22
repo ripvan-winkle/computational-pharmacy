@@ -1,4 +1,5 @@
 import io
+import http.client
 import json
 import os
 import tempfile
@@ -115,6 +116,42 @@ class ReadingTests(unittest.TestCase):
                 app.read_pdf(self.pdf, 'sample.pdf')
         with self.assertRaises(ValueError):
             app.extract_pages(b'%PDF-invalid')
+
+    def test_http_bad_model_responses_and_pdf_recover(self):
+        server = app.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        def request(raw):
+            conn = http.client.HTTPConnection('127.0.0.1', server.server_port)
+            conn.request('POST', '/read', raw, {'Content-Type': 'application/pdf'})
+            response = conn.getresponse()
+            result = (response.status, json.loads(response.read()))
+            conn.close()
+            return result
+        try:
+            with patch.dict(os.environ, {'NB_API_KEY': 'test'}):
+                for content in (json.dumps({'findings': None}), json.dumps({'findings': [None]}), '{bad json'):
+                    payload = {'choices': [{'message': {'content': content}}]}
+                    with patch('urllib.request.urlopen', return_value=FakeResponse(json.dumps(payload).encode())):
+                        status, body = request(self.pdf)
+                    self.assertEqual(status, 400)
+                    self.assertTrue(body.get('error'))
+                status, body = request(b'%PDF-invalid')
+                self.assertEqual(status, 400)
+                self.assertIn('PDF', body['error'])
+                with app.connect() as db:
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM readings').fetchone()[0], 0)
+                payload = {'choices': [{'message': {'content': json.dumps({'findings': [
+                    {'claim': 'Sleep duration was reported.', 'chunk_id': 0,
+                     'quote': 'Participants slept for seven hours after treatment.'}]})}}]}
+                with patch('urllib.request.urlopen', return_value=FakeResponse(json.dumps(payload).encode())):
+                    status, body = request(self.pdf)
+                self.assertEqual(status, 200)
+                self.assertEqual(len(body['findings']), 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
 
     def test_identity_mismatch_requires_confirmation(self):
         selected = {'paper': {'title':'A different paper title','pmid':'123'}, 'query':'sleep', 'run_id':1}
