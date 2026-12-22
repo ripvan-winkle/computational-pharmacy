@@ -153,6 +153,44 @@ class ReadingTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_async_execution_stream_and_resume(self):
+        entered, release = threading.Event(), threading.Event()
+        def model(pages):
+            entered.set()
+            if not release.wait(5): raise RuntimeError('timeout')
+            return ([{'claim': 'Sleep was reported.', 'quote': 'Participants slept for seven hours after treatment.',
+                      'page': 1, 'rect': pages[0]['blocks'][0]['rect'], 'width': 595, 'height': 842, 'origin': 'text'}], False)
+        server = app.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = 'http://127.0.0.1:%d' % server.server_port
+        try:
+            with patch('app.analyze_pages', side_effect=model):
+                req = urllib.request.Request(base + '/executions', data=self.pdf, headers={'Content-Type': 'application/pdf'})
+                with urllib.request.urlopen(req) as response:
+                    self.assertEqual(response.status, 202)
+                    execution_id = json.load(response)['execution_id']
+                self.assertTrue(entered.wait(3))
+                events = app.execution_events(execution_id)
+                self.assertEqual(events[-1]['stage'], 'analysis')
+                self.assertEqual(events[-1]['status'], 'running')
+                release.set()
+                request = urllib.request.Request(base + '/executions/' + execution_id + '/events', headers={'Last-Event-ID': '2'})
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    lines = response.read().decode().splitlines()
+                ids = [int(line[4:]) for line in lines if line.startswith('id: ')]
+                self.assertEqual(ids, [3, 4, 5])
+                self.assertEqual(app.execution_events(execution_id)[-1]['status'], 'completed')
+                with app.connect() as db:
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM readings').fetchone()[0], 1)
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    self.assertEqual(response.read().decode().splitlines()[0], 'id: 3')
+        finally:
+            release.set()
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
     def test_ocr_scan_and_mixed_page(self):
         source = fitz.open()
         page = source.new_page(width=400, height=300)

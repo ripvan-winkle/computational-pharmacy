@@ -52,3 +52,9 @@
 
 - `NB_BROWSER_TESTS=1 python3 -B -m unittest -v test_app.ReadingTests.test_browser_selection_isolation`：本机 Chromium 通过，临时库、合成 PDF、模拟检索与模型；先选 39377163，再切换到 42 历史列表并独立上传，实际请求无旧 PMID/run_id、报告无选文；选 42 后切换新检索，选择 77 上传，请求头与报告来源一致。独立精读按钮亦清除选中状态。首次沙箱内启动 Chromium 被 macOS 权限拒绝，沙箱外执行通过。
 - 此验证不代表真实 PubMed、真实模型或完整 M1 端到端验收；测试依赖已安装的 Playwright 和 Chromium，默认跳过，显式设置环境变量启用。
+
+## M1 T03：异步事件接口增量（部分通过）
+
+- 新增 `POST /executions`：接收 PDF 后创建运行并在线程中执行；`GET /executions/{id}/events` 以 SSE 返回已持久化事件，支持 Last-Event-ID 续传。保留原同步 `/read`。修复了读事件和终态提交之间的竞态，避免遗漏终态事件。
+- `python3 -B -m unittest -v test_app.ReadingTests.test_async_execution_stream_and_resume`：通过；临时库及模拟模型，阻塞模型期间确认 analysis/running 已持久化，续传序号 3、4、5，重复读取无重复报告。不是浏览器实时验收。
+- 前端尚未接入、刷新恢复、错误细节、心跳、进程重启中断恢复、取消、attempt、真实模型及并发压力未完成；不能将 T03 标为通过。当前异步失败仅发脱敏通用事件。

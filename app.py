@@ -4,6 +4,8 @@ import os
 import re
 import uuid
 import sqlite3
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -102,6 +104,42 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Length',str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+        elif self.path.startswith('/executions/') and self.path.endswith('/events'):
+            run_id = self.path.split('/')[2]
+            try:
+                if not is_id(run_id): raise ValueError('无效执行记录')
+                after = int(self.headers.get('Last-Event-ID', '0'))
+                if after < 0: raise ValueError('无效事件序号')
+                with connect() as db:
+                    exists = db.execute('SELECT 1 FROM execution_runs WHERE id=?', (run_id,)).fetchone()
+                if not exists: raise ValueError('执行记录不存在')
+            except ValueError as exc:
+                self.send_json({'error': str(exc)}, 400)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            try:
+                while True:
+                    events = execution_events(run_id, after)
+                    for event in events:
+                        after = event['seq']
+                        self.wfile.write(('id: %d\ndata: %s\n\n' % (after, json.dumps(event, ensure_ascii=False))).encode())
+                        self.wfile.flush()
+                        if event['stage'] == 'execution' and event['status'] in ('completed', 'failed'):
+                            return
+                    with connect() as db:
+                        status = db.execute('SELECT status FROM execution_runs WHERE id=?', (run_id,)).fetchone()
+                    if not status: return
+                    if status[0] != 'running':
+                        # The terminal event may have committed after the first read.
+                        if execution_events(run_id, after): continue
+                        return
+                    time.sleep(.2)
+            except (BrokenPipeError, ConnectionResetError):
+                return
         elif self.path == '/readings':
             with connect() as db:
                 rows = db.execute('SELECT id,filename,report,created FROM readings ORDER BY created DESC').fetchall()
@@ -124,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        if self.path == '/read':
+        if self.path in ('/read', '/executions'):
             try:
                 size = int(self.headers.get('Content-Length', '0'))
                 if size <= 0 or size > 20 * 1024 * 1024: raise ValueError('PDF 大小须在 20 MB 以内')
@@ -134,8 +172,18 @@ class Handler(BaseHTTPRequestHandler):
                 run_id = self.headers.get('X-Run-Id', '')
                 pmid = self.headers.get('X-Pmid', '')
                 selected = find_selected(run_id, pmid) if run_id or pmid else None
-                result = read_pdf(raw, filename, selected, self.headers.get('X-Confirm-Mismatch') == 'yes')
-                self.send_json(result)
+                confirmed = self.headers.get('X-Confirm-Mismatch') == 'yes'
+                if self.path == '/executions':
+                    execution_id = start_execution(filename, selected)
+                    def worker():
+                        try:
+                            read_pdf(raw, filename, selected, confirmed, execution_id)
+                        except Exception:
+                            pass  # read_pdf persists a redacted failure event
+                    threading.Thread(target=worker, daemon=True).start()
+                    self.send_json({'execution_id': execution_id}, 202)
+                else:
+                    self.send_json(read_pdf(raw, filename, selected, confirmed))
             except (ValueError, OSError, RuntimeError) as exc:
                 self.send_json({'error': str(exc)}, 400)
             return
@@ -291,8 +339,8 @@ def locate_quote(page, block_rect, quote):
         return list(lines.values())
     return []
 
-def read_pdf(raw, filename, selected=None, confirmed=False):
-    execution_id = start_execution(filename, selected)
+def read_pdf(raw, filename, selected=None, confirmed=False, execution_id=None):
+    execution_id = execution_id or start_execution(filename, selected)
     try:
         return _read_pdf(raw, filename, selected, confirmed, execution_id)
     except Exception:
