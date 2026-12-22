@@ -310,7 +310,8 @@ def analyze_pages(pages):
         if type(idx) is int and 0 <= idx < len(selected) and isinstance(quote, str) and len(quote) >= 8 and quote in selected[idx]['text'] and isinstance(finding.get('claim'), str):
             # Exact numeric tokens in a claim must appear in its quoted evidence.
             # This is only a conservative check, not semantic verification.
-            numbers = lambda text: set(re.findall(r'(?<![\w.])[-+]?\d+(?:[.,]\d+)*(?:%|％)?', text))
+            # Chinese characters commonly touch numbers; \w would hide them.
+            numbers = lambda text: set(re.findall(r'(?<![A-Za-z0-9_.])[-+]?\d+(?:[.,]\d+)*(?:%|％)?', text))
             if not numbers(finding['claim']).issubset(numbers(quote)):
                 continue
             source = selected[idx]

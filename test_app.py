@@ -110,6 +110,23 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(len(findings), len(claims))
         self.assertTrue(all(f['quote_status'] == 'matched' and f['claim_status'] == 'needs_review' for f in findings))
 
+    def test_chinese_adjacent_numbers_and_percentages(self):
+        for quote, good, bad in [
+            ('The sample size was 20 participants.', '样本量为20人', '样本量为9999人'),
+            ('本研究共纳入1234名受试者，成功率为12.5%。', '纳入1234人，成功率12.5%。', '纳入1235人，成功率12.5%。'),
+            ('本研究共纳入1234名受试者，成功率为12.5%。', '成功率为12.5%。', '成功率为15.2%。'),
+        ]:
+            pages = [{'page': 1, 'blocks': [{'text': quote, 'rect': [0, 0, 100, 10]}],
+                      'width': 100, 'height': 100, 'origin': 'text'}]
+            payload = {'choices': [{'message': {'content': json.dumps({'findings': [
+                {'claim': good, 'chunk_id': 0, 'quote': quote},
+                {'claim': bad, 'chunk_id': 0, 'quote': quote}]}, ensure_ascii=False)}}]}
+            with self.subTest(quote=quote, bad=bad), patch.dict(os.environ, {'NB_API_KEY': 'test'}), \
+                 patch('urllib.request.urlopen', return_value=FakeResponse(json.dumps(payload).encode())):
+                findings, _ = app.analyze_pages(pages)
+                self.assertEqual([f['claim'] for f in findings], [good])
+                self.assertEqual(findings[0]['claim_status'], 'needs_review')
+
     def test_missing_key_and_invalid_pdf(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(ValueError, '未配置'):

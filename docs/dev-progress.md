@@ -58,3 +58,8 @@
 - 新增 `POST /executions`：接收 PDF 后创建运行并在线程中执行；`GET /executions/{id}/events` 以 SSE 返回已持久化事件，支持 Last-Event-ID 续传。保留原同步 `/read`。修复了读事件和终态提交之间的竞态，避免遗漏终态事件。
 - `python3 -B -m unittest -v test_app.ReadingTests.test_async_execution_stream_and_resume`：通过；临时库及模拟模型，阻塞模型期间确认 analysis/running 已持久化，续传序号 3、4、5，重复读取无重复报告。不是浏览器实时验收。
 - 前端尚未接入、刷新恢复、错误细节、心跳、进程重启中断恢复、取消、attempt、真实模型及并发压力未完成；不能将 T03 标为通过。当前异步失败仅发脱敏通用事件。
+
+## M1-R1 追加修复：中文数字
+
+- 修正数字提取时汉字紧邻数字被 `\w` 排除的问题；包含英文引文加中文结论、中文引文、多位数、小数百分比的冲突与一致样例。冲突项过滤，一致项仍需人工核对；不代表单位、组别和数字语义自动核实。
+- `python3 -B -m unittest -v test_app.ReadingTests.test_chinese_adjacent_numbers_and_percentages test_app.ReadingTests.test_model_structure_and_numeric_conflicts test_app.ReadingTests.test_matching_quote_does_not_verify_semantics`：3/3 通过，模拟模型。
