@@ -95,3 +95,9 @@
 
 - 页面离开期间忽略旧 EventSource 的错误和消息，避免旧页面在卸载时清除仍需恢复的 ID；恢复显示时重置标志。卸载时的 CLOSED 是否是 Lead 所见间歇问题的唯一根因尚未证明。
 - `NB_BROWSER_TESTS=1 python3 -B -m unittest -v test_app.ReadingTests.test_browser_refresh_before_first_event test_app.ReadingTests.test_browser_refresh_resume_and_stream_close test_app.ReadingTests.test_browser_invalid_run_and_temporary_disconnect`：3/3 通过。首例服务端确定性延迟首个 SSE 响应，刷新后恢复同一 ID、只调用一次模拟模型；其余覆盖已收到事件后刷新、失败关闭、失效 ID 和临时断线。真实模型间歇问题仍需 Lead 独立复验。
+
+## M1 T02：FastAPI 候选接口（部分通过）
+
+- 新增 `api.py` 作为 127.0.0.1:8766 并行迁移入口，沿用原页面和本地数据库，包含搜索、异步执行、SSE 续传、历史、页图、健康检查和旧 `/read` 兼容；同一数据库由单服务锁保护。原 `app.py` 启动入口未切换。依赖在 `.venv` 安装并将版本记录到 requirements.txt。
+- `.venv/bin/python -B -m unittest -v test_api`：2/2 通过；临时库、合成 PDF 和模拟模型，包含实际回环 HTTP 在模型阻塞时收到 SSE、续传、失败恢复、旧接口和历史。另 `.venv/bin/python -B -m unittest -v test_app test_api` 在最终小改前为 22 项通过、其中 4 项浏览器测试跳过。
+- 当前为候选迁移，尚未验证真实浏览器完整链路、真实网络/模型或离线冷启动；React/Vite/TypeScript 尚未迁移，T02 未完成。真实库未迁移。依赖版本已固定，尚未单独审计跨平台安装。
