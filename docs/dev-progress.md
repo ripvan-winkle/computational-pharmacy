@@ -122,3 +122,9 @@
 
 - PubMed PMID 按原顺序去重；React 候选页面支持按题名、期刊、日期或 PMID 筛选当前列表，切换检索和历史列表时清空筛选。历史列表由 run_id 保持版本。
 - `cd frontend && npm run build` 通过；`NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -v test_app.ReadingTests.test_pubmed_abstract_and_metadata_levels test_api.ApiMigrationTests.test_react_candidate_workflow_and_replay`：2/2 通过，模拟数据与临时库。原旧页面未加筛选；完整 T05 尚需真实多条记录及边界验收。
+
+## React：选文上下文隔离与可辨识错误
+
+- 选择论文、切换检索或转独立精读时清理旧报告、定位与待上传文件，历史可回看；执行或检索期间锁定选文/检索和上传，避免迟到结果落入新选文上下文。回放入口不锁定。
+- 安全白名单向事件传递可辨识的损坏/加密/超限 PDF 等错误，其余异常仍脱敏；界面不再重复“精读未完成”。
+- `cd frontend && npm run build` 通过；`NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -v test_api.ApiMigrationTests.test_react_candidate_workflow_and_replay test_app.ReadingTests.test_failure_is_recorded_without_leaking_exception` 2/2 通过；追加错误文本断言单独复测通过。临时库、模拟模型；覆盖新选文清理页图及待上传文件、执行中禁选其他论文、回放可访问、损坏 PDF 可辨识且不泄露异常。真实模型待独立验收。

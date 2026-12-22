@@ -404,8 +404,12 @@ def read_pdf(raw, filename, selected=None, confirmed=False, execution_id=None):
     try:
         return _read_pdf(raw, filename, selected, confirmed, execution_id)
     except Exception as exc:
-        message = '精读未完成，请检查输入或服务状态'
-        if isinstance(exc, ValueError) and str(exc) == '无法确认 PDF 与选中的论文一致，请核对后确认继续':
+        message = '无法处理文件或服务请求，请检查输入及服务状态'
+        safe_messages = {'无法读取 PDF', 'PDF 已加密，请先解锁', 'PDF 页数超过 100 页',
+                         '未提取到文字，扫描件 OCR 可能失败', '无法确认 PDF 与选中的论文一致，请核对后确认继续',
+                         '未配置 NB_API_KEY 或 OPENAI_API_KEY，无法进行云端精读',
+                         '模型返回的要点格式无效，请重试', '模型未返回可核对的引用，请重试'}
+        if isinstance(exc, (ValueError, RuntimeError)) and str(exc) in safe_messages:
             message = str(exc)
         record_event(execution_id, 'execution', 'failed', 'local', message)
         raise

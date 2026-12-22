@@ -107,6 +107,8 @@ class ApiMigrationTests(unittest.TestCase):
         title = 'Participants slept for seven hours after treatment.'
         paper = {'pmid': '123', 'title': title, 'journal': 'Example', 'date': '2024', 'url': 'https://pubmed.ncbi.nlm.nih.gov/123/',
                  'abstract': 'Example abstract.', 'material_status': 'abstract'}
+        other = {'pmid': '42', 'title': 'Another paper', 'journal': 'Example', 'date': '2024',
+                 'url': 'https://pubmed.ncbi.nlm.nih.gov/42/', 'abstract': '', 'material_status': 'metadata_only'}
         calls = []
         def analyze(pages):
             calls.append(1)
@@ -119,7 +121,7 @@ class ApiMigrationTests(unittest.TestCase):
         sock.listen(128)
         port = sock.getsockname()[1]
         server = uvicorn.Server(uvicorn.Config(api, log_level='error'))
-        with patch('app.load_config'), patch('app.search', return_value=[paper]), patch('app.analyze_pages', side_effect=analyze):
+        with patch('app.load_config'), patch('app.search', return_value=[paper, other]), patch('app.analyze_pages', side_effect=analyze):
             thread = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
             thread.start()
             try:
@@ -155,6 +157,8 @@ class ApiMigrationTests(unittest.TestCase):
                     page.get_by_role('button', name='查看原文', exact=False).click()
                     page.wait_for_function("document.querySelector('.page img').naturalWidth > 0")
                     self.assertEqual(page.locator('.mark').count(), 1)
+                    page.get_by_text('历史检索').click()
+                    page.get_by_role('button', name='sleep ·', exact=False).click()
                     page.get_by_role('button', name='sample.pdf ·', exact=False).click()
                     for _ in range(5): page.get_by_role('button', name='下一步').click()
                     page.get_by_text('模型解读，需人工核对', exact=False).wait_for()
@@ -169,6 +173,16 @@ class ApiMigrationTests(unittest.TestCase):
                     page.get_by_role('button', name='查看原文', exact=False).click()
                     page.get_by_role('button', name='退出回放').click()
                     self.assertEqual(page.locator('.page img').count(), 0)
+                    page.get_by_role('button', name='sample.pdf ·', exact=False).click()
+                    for _ in range(5): page.get_by_role('button', name='下一步').click()
+                    page.get_by_role('button', name='查看原文', exact=False).click()
+                    page.locator('li').filter(has_text='PMID 42').get_by_role('button', name='选择此论文精读').click()
+                    self.assertIn('42', page.locator('.selected').inner_text())
+                    self.assertEqual(page.locator('article').count(), 0)
+                    self.assertEqual(page.locator('.page img').count(), 0)
+                    self.assertNotIn('已分析', page.locator('main').inner_text())
+                    self.assertEqual(page.locator('input[type=file]').evaluate('(el) => el.files.length'), 0)
+                    page.locator('li').filter(has_text='PMID 123').get_by_role('button', name='选择此论文精读').click()
                     release.clear()
                     entered.clear()
                     page.locator('input[type=file]').set_input_files({'name': 'second.pdf', 'mimeType': 'application/pdf', 'buffer': self.pdf})
@@ -177,6 +191,7 @@ class ApiMigrationTests(unittest.TestCase):
                     page.get_by_role('button', name='上传并精读').click()
                     self.assertTrue(entered.wait(3))
                     page.get_by_text('analysis · running', exact=False).wait_for()
+                    self.assertTrue(page.locator('li').filter(has_text='PMID 42').get_by_role('button', name='选择此论文精读').is_disabled())
                     page.get_by_role('button', name='sample.pdf ·', exact=False).click()
                     for _ in range(5): page.get_by_role('button', name='下一步').click()
                     self.assertIn('历史回放', page.locator('main').inner_text())
@@ -189,6 +204,8 @@ class ApiMigrationTests(unittest.TestCase):
                     page.locator('input[type=file]').set_input_files({'name': 'broken.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF-bad'})
                     page.get_by_role('button', name='上传并精读').click()
                     page.locator('p[aria-live="polite"]').filter(has_text='精读未完成').wait_for()
+                    self.assertIn('无法读取 PDF', page.locator('p[aria-live="polite"]').filter(has_text='精读未完成').inner_text())
+                    self.assertNotIn('精读未完成：精读未完成', page.locator('main').inner_text())
                     self.assertEqual(page.locator('article').count(), 0)
                     self.assertEqual(page.locator('.page img').count(), 0)
                     self.assertNotIn('execution · completed', page.locator('main').inner_text())
