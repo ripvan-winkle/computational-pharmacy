@@ -195,6 +195,70 @@ class ReadingTests(unittest.TestCase):
         source.close()
         doc.close()
 
+    @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS') == '1', 'Set NB_BROWSER_TESTS=1 to run Chromium tests')
+    def test_browser_selection_isolation(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest('Playwright is not installed')
+        title = 'Participants slept for seven hours after treatment.'
+        def paper(pmid):
+            return {'pmid': pmid, 'title': title, 'journal': 'Example', 'date': '2024',
+                    'url': 'https://pubmed.ncbi.nlm.nih.gov/' + pmid + '/'}
+        with app.connect() as db:
+            first = db.execute('INSERT INTO runs(query,result) VALUES (?,?)', ('first', json.dumps([paper('39377163')]))).lastrowid
+            other = db.execute('INSERT INTO runs(query,result) VALUES (?,?)', ('other', json.dumps([paper('42')]))).lastrowid
+        server = app.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with patch('app.search', return_value=[paper('77')]), patch('app.analyze_pages', return_value=([{
+                'claim': 'Sleep duration was reported.', 'quote': title, 'page': 1,
+                'rect': app.extract_pages(self.pdf)[0]['blocks'][0]['rect'],
+                'width': 595, 'height': 842, 'origin': 'text'}], False)), sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                page = browser.new_page()
+                requests = []
+                page.on('request', lambda req: requests.append(req) if req.url.endswith('/read') else None)
+                page.goto('http://127.0.0.1:%d/' % server.server_port)
+                page.locator('summary').click()
+                page.get_by_role('button', name='first ·', exact=False).click()
+                page.get_by_role('button', name='选择此论文精读').click()
+                self.assertIn('39377163', page.locator('#selected').inner_text())
+                page.get_by_role('button', name='other ·', exact=False).click()
+                self.assertIn('独立精读', page.locator('#selected').inner_text())
+                page.locator('#pdf').set_input_files({'name': 'test.pdf', 'mimeType': 'application/pdf', 'buffer': self.pdf})
+                page.locator('#read').click()
+                page.get_by_text('模型解读，需人工核对', exact=False).wait_for()
+                self.assertNotIn('x-pmid', requests[-1].headers)
+                self.assertNotIn('x-run-id', requests[-1].headers)
+                with app.connect() as db:
+                    report = json.loads(db.execute('SELECT report FROM readings ORDER BY rowid DESC LIMIT 1').fetchone()[0])
+                self.assertIsNone(report['selected'])
+                page.get_by_role('button', name='选择此论文精读').click()
+                self.assertIn('42', page.locator('#selected').inner_text())
+                page.locator('#clear-selection').click()
+                self.assertIn('独立精读', page.locator('#selected').inner_text())
+                page.get_by_role('button', name='选择此论文精读').click()
+                page.locator('#query').fill('new search')
+                page.get_by_role('button', name='检索文献').click()
+                page.get_by_text('检索完成，共 1 条。').wait_for()
+                self.assertIn('独立精读', page.locator('#selected').inner_text())
+                page.get_by_role('button', name='选择此论文精读').click()
+                page.locator('#read').click()
+                page.wait_for_function("document.querySelector('#read-status').textContent.includes('现场结果')")
+                self.assertEqual(requests[-1].headers['x-pmid'], '77')
+                self.assertNotIn(requests[-1].headers['x-run-id'], (str(first), str(other)))
+                with app.connect() as db:
+                    report = json.loads(db.execute('SELECT report FROM readings ORDER BY rowid DESC LIMIT 1').fetchone()[0])
+                self.assertEqual(report['selected']['paper']['pmid'], '77')
+                self.assertEqual(str(report['selected']['run_id']), requests[-1].headers['x-run-id'])
+                browser.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
     def test_identity_mismatch_requires_confirmation(self):
         selected = {'paper': {'title':'A different paper title','pmid':'123'}, 'query':'sleep', 'run_id':1}
         with patch('app.analyze_pages') as model:

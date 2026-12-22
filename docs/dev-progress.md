@@ -47,3 +47,8 @@
 - 对含大幅图片的文字页启用区域 OCR，保留原有文字；OCR 失败页单独标注并在界面提示正文可能缺失。OCR 引文仍为文本块定位，不能声称逐字定位。
 - `python3 -B -m unittest -v test_app`：12/12 通过。含合成英文扫描、扫描正文加文字页码、合成中文扫描和模拟 OCR 失败，页码与块坐标有界。Tesseract 发出语言模型参数兼容警告但完成识别；未测试真实复杂排版、旋转页或 10 处引文定位。
 - 图片面积阈值是启发式，较小扫描区域或矢量轮廓可能漏读，仍需真实论文与更多版式验收。
+
+## M1-R1：浏览器选文隔离
+
+- `NB_BROWSER_TESTS=1 python3 -B -m unittest -v test_app.ReadingTests.test_browser_selection_isolation`：本机 Chromium 通过，临时库、合成 PDF、模拟检索与模型；先选 39377163，再切换到 42 历史列表并独立上传，实际请求无旧 PMID/run_id、报告无选文；选 42 后切换新检索，选择 77 上传，请求头与报告来源一致。独立精读按钮亦清除选中状态。首次沙箱内启动 Chromium 被 macOS 权限拒绝，沙箱外执行通过。
+- 此验证不代表真实 PubMed、真实模型或完整 M1 端到端验收；测试依赖已安装的 Playwright 和 Chromium，默认跳过，显式设置环境变量启用。
