@@ -9,6 +9,7 @@ import fitz
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 import app as core
 
@@ -26,11 +27,14 @@ async def lifespan(_):
 
 
 api = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+DIST = core.ROOT / 'frontend' / 'dist'
+api.mount('/assets', StaticFiles(directory=DIST / 'assets', check_dir=False), name='assets')
 
 
 @api.get('/')
 def index():
-    return FileResponse(core.ROOT / 'index.html')
+    built = DIST / 'index.html'
+    return FileResponse(built if built.is_file() else core.ROOT / 'index.html')
 
 
 @api.get('/health')

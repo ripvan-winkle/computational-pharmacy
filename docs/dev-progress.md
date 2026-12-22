@@ -101,3 +101,9 @@
 - 新增 `api.py` 作为 127.0.0.1:8766 并行迁移入口，沿用原页面和本地数据库，包含搜索、异步执行、SSE 续传、历史、页图、健康检查和旧 `/read` 兼容；同一数据库由单服务锁保护。原 `app.py` 启动入口未切换。依赖在 `.venv` 安装并将版本记录到 requirements.txt。
 - `.venv/bin/python -B -m unittest -v test_api`：2/2 通过；临时库、合成 PDF 和模拟模型，包含实际回环 HTTP 在模型阻塞时收到 SSE、续传、失败恢复、旧接口和历史。另 `.venv/bin/python -B -m unittest -v test_app test_api` 在最终小改前为 22 项通过、其中 4 项浏览器测试跳过。
 - 当前为候选迁移，尚未验证真实浏览器完整链路、真实网络/模型或离线冷启动；React/Vite/TypeScript 尚未迁移，T02 未完成。真实库未迁移。依赖版本已固定，尚未单独审计跨平台安装。
+
+## M1 T02：React / TypeScript / Vite 候选页面（部分通过）
+
+- 新增 React/TS/Vite 页面，与 FastAPI 候选服务对接，覆盖检索、选文、上传、实时事件、刷新恢复、证据定位与历史回放；构建后候选服务提供本地静态资源，未构建时回退旧页面。保留原入口及旧页面，不切换默认服务。
+- `cd frontend && npm run build` 通过；`NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -v test_app test_api`：24/24 通过，含旧页面浏览器回归和 React/FastAPI 本机 Chromium 链路（临时库、合成 PDF、模拟检索与模型），覆盖 analysis 时刷新、仅一次调用、原文高亮及回放。Tesseract 仍有语言参数警告。
+- 新增 requirements-dev.txt 与 README 安装 Chromium、构建和完整测试命令。首次 npm 安装因原默认缓存权限不足失败，使用 /private/tmp 缓存成功；没有更改系统缓存。未验证真实模型、候选 React 断网冷启动、旧真实库迁移、React 各项异常和所有原页面交互；T02/T04 仍为部分通过，等待独立验收。

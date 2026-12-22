@@ -10,3 +10,6 @@ data/
 *.sqlite3*
 *.pdf
 *.docx
+
+frontend/node_modules/
+frontend/dist/

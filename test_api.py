@@ -1,4 +1,5 @@
 import json
+import os
 import socket
 import tempfile
 import threading
@@ -89,6 +90,69 @@ class ApiMigrationTests(unittest.TestCase):
                     self.assertTrue(entered.is_set())
                     release.set()
                     self.assertIn('"status": "completed"', response.read().decode())
+            finally:
+                release.set()
+                server.should_exit = True
+                thread.join(5)
+                sock.close()
+                self.assertFalse(thread.is_alive())
+
+    @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS') == '1', 'Set NB_BROWSER_TESTS=1 to run Chromium tests')
+    def test_react_candidate_workflow_and_replay(self):
+        from playwright.sync_api import sync_playwright
+        from api import DIST
+        self.assertTrue((DIST / 'index.html').is_file(), 'Run npm run build in frontend first')
+        entered, release = threading.Event(), threading.Event()
+        title = 'Participants slept for seven hours after treatment.'
+        paper = {'pmid': '123', 'title': title, 'journal': 'Example', 'date': '2024', 'url': 'https://pubmed.ncbi.nlm.nih.gov/123/'}
+        calls = []
+        def analyze(pages):
+            calls.append(1)
+            entered.set()
+            if not release.wait(10): raise RuntimeError('timeout')
+            return ([{'claim': 'Sleep was reported.', 'quote': title, 'page': 1,
+                      'rect': pages[0]['blocks'][0]['rect'], 'width': 595, 'height': 842, 'origin': 'text'}], False)
+        sock = socket.socket()
+        sock.bind(('127.0.0.1', 0))
+        sock.listen(128)
+        port = sock.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(api, log_level='error'))
+        with patch('app.load_config'), patch('app.search', return_value=[paper]), patch('app.analyze_pages', side_effect=analyze):
+            thread = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
+            thread.start()
+            try:
+                deadline = time.monotonic() + 5
+                while not server.started and time.monotonic() < deadline: time.sleep(.01)
+                self.assertTrue(server.started)
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(headless=True)
+                    page = browser.new_page()
+                    base = 'http://127.0.0.1:%d' % port
+                    posts = []
+                    page.on('request', lambda req: posts.append(req.url) if req.method == 'POST' and req.url.endswith('/executions') else None)
+                    page.goto(base)
+                    page.get_by_placeholder('输入 PubMed 检索词').fill('sleep')
+                    page.get_by_role('button', name='检索文献').click()
+                    page.get_by_role('button', name='选择此论文精读').click()
+                    self.assertIn('123', page.locator('.selected').inner_text())
+                    page.locator('input[type=file]').set_input_files({'name': 'sample.pdf', 'mimeType': 'application/pdf', 'buffer': self.pdf})
+                    page.get_by_role('button', name='上传并精读').click()
+                    self.assertTrue(entered.wait(3))
+                    page.get_by_text('analysis · running', exact=False).wait_for()
+                    page.reload()
+                    page.get_by_text('analysis · running', exact=False).wait_for()
+                    release.set()
+                    page.get_by_text('模型解读，需人工核对', exact=False).wait_for()
+                    self.assertEqual(len(posts), 1)
+                    self.assertEqual(len(calls), 1)
+                    page.get_by_role('button', name='查看原文', exact=False).click()
+                    page.wait_for_function("document.querySelector('.page img').naturalWidth > 0")
+                    self.assertEqual(page.locator('.mark').count(), 1)
+                    page.get_by_role('button', name='sample.pdf ·', exact=False).click()
+                    for _ in range(5): page.get_by_role('button', name='下一步').click()
+                    page.get_by_text('模型解读，需人工核对', exact=False).wait_for()
+                    self.assertIn('历史回放', page.locator('main').inner_text())
+                    browser.close()
             finally:
                 release.set()
                 server.should_exit = True

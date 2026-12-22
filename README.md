@@ -30,7 +30,16 @@ sqlite3 nb.sqlite3 '.backup nb-backup.sqlite3'
 
 ### FastAPI 迁移候选入口
 
-安装依赖后可用 `python3 api.py` 在 `127.0.0.1:8766` 启动 FastAPI 候选服务，当前沿用现有页面和本地数据。它与原服务不能同时使用同一数据库；请先停止原服务。候选接口已通过临时数据的自动测试，尚未完成 React/Vite 迁移和真实浏览器全流程验收，因此原入口仍为 `python3 app.py`。
+安装依赖后可用 `python3 api.py` 在 `127.0.0.1:8766` 启动 FastAPI 候选服务。构建 React 页面后候选入口会提供该页面；未构建时回退到原页面。它与原服务不能同时使用同一数据库；请先停止原服务。候选链路已通过临时数据和模拟模型的浏览器测试，真实模型和离线冷启动尚待独立验收，因此原入口仍为 `python3 app.py`。
+
+构建页面（需要 Node.js 和 npm）：
+
+```sh
+cd frontend
+npm ci
+npm run build
+cd ..
+```
 
 ## 操作
 
@@ -41,10 +50,15 @@ sqlite3 nb.sqlite3 '.backup nb-backup.sqlite3'
 
 ## 当前限制
 
-模型要点需要人工核对，引文匹配并不证明要点的科学结论正确。标题匹配失败后的用户确认仅代表人工确认，不是自动鉴定。复杂表格、混合扫描页、OCR 识别和旋转页面需要继续验证。没有联网时不能进行新检索或新精读。当前流程需要用户上传全文，支持实时阶段事件，但不流式显示模型正文；尚未自动获取全文或提供完整十部分报告。前端和后端仍是轻量原型，尚未迁移到 React、FastAPI 或 LangGraph。
+模型要点需要人工核对，引文匹配并不证明要点的科学结论正确。标题匹配失败后的用户确认仅代表人工确认，不是自动鉴定。复杂表格、混合扫描页、OCR 识别和旋转页面需要继续验证。没有联网时不能进行新检索或新精读。当前流程需要用户上传全文，支持实时阶段事件，但不流式显示模型正文；尚未自动获取全文或提供完整十部分报告。React、TypeScript、Vite 和 FastAPI 为候选迁移链路；LangGraph 尚未接入。
 
-运行测试：
+安装开发依赖并运行完整测试（含 Chromium，需先按上面步骤构建页面）：
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_app
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m playwright install chromium
+NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -v test_app test_api
 ```
+
+不设置 `NB_BROWSER_TESTS=1` 时浏览器测试会明确标记为跳过，不能当作浏览器验收通过。扫描测试还需要安装 Tesseract 和 `eng`、`chi_sim` 数据。
