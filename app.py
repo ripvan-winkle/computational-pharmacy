@@ -34,7 +34,37 @@ def connect():
     db.execute('CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, query TEXT, result TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP)')
     db.execute('CREATE TABLE IF NOT EXISTS readings (id TEXT PRIMARY KEY, filename TEXT, report TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP)')
     db.execute('CREATE TABLE IF NOT EXISTS workflow_events (reading_id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY(reading_id, seq))')
+    db.execute('CREATE TABLE IF NOT EXISTS execution_runs (id TEXT PRIMARY KEY, input_snapshot TEXT NOT NULL, status TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP)')
+    db.execute('CREATE TABLE IF NOT EXISTS execution_events (run_id TEXT NOT NULL, seq INTEGER NOT NULL, stage TEXT NOT NULL, status TEXT NOT NULL, origin TEXT NOT NULL, summary TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(run_id, seq), FOREIGN KEY(run_id) REFERENCES execution_runs(id))')
     return db
+
+def start_execution(filename, selected=None):
+    run_id = str(uuid.uuid4())
+    snapshot = {'filename': filename, 'selected': selected}
+    with connect() as db:
+        db.execute('INSERT INTO execution_runs(id,input_snapshot,status) VALUES (?,?,?)',
+                   (run_id, json.dumps(snapshot, ensure_ascii=False), 'running'))
+    return run_id
+
+def record_event(run_id, stage, status, origin, summary):
+    # BEGIN IMMEDIATE serializes sequence allocation across simultaneous writers.
+    with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute('SELECT status FROM execution_runs WHERE id=?', (run_id,)).fetchone()
+        if not row or row[0] != 'running':
+            raise ValueError('执行记录不存在或已经结束')
+        seq = db.execute('SELECT COALESCE(MAX(seq), 0)+1 FROM execution_events WHERE run_id=?', (run_id,)).fetchone()[0]
+        db.execute('INSERT INTO execution_events(run_id,seq,stage,status,origin,summary) VALUES (?,?,?,?,?,?)',
+                   (run_id, seq, stage, status, origin, summary))
+        if stage == 'execution' and status in ('completed', 'failed'):
+            db.execute('UPDATE execution_runs SET status=? WHERE id=?', (status, run_id))
+    return seq
+
+def execution_events(run_id, after=0):
+    with connect() as db:
+        rows = db.execute('SELECT seq,stage,status,origin,summary,created FROM execution_events WHERE run_id=? AND seq>? ORDER BY seq', (run_id, after)).fetchall()
+    return [{'run_id': run_id, 'seq': seq, 'stage': stage, 'status': status, 'origin': origin,
+             'summary': summary, 'created': created} for seq, stage, status, origin, summary, created in rows]
 
 def search(query):
     base = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'
@@ -215,6 +245,8 @@ def analyze_pages(pages):
         raise RuntimeError(f'模型服务返回 HTTP {exc.code}，请检查模型配置或配额') from exc
     except Exception as exc:
         raise RuntimeError('模型请求或响应失败，请检查配置与网络') from exc
+    if not isinstance(findings, list) or any(not isinstance(item, dict) for item in findings):
+        raise RuntimeError('模型返回的要点格式无效，请重试')
     verified = []
     for finding in findings:
         idx = finding.get('chunk_id')
@@ -222,6 +254,11 @@ def analyze_pages(pages):
         if isinstance(quote, str):
             quote = ' '.join(quote.split())
         if type(idx) is int and 0 <= idx < len(selected) and isinstance(quote, str) and len(quote) >= 8 and quote in selected[idx]['text'] and isinstance(finding.get('claim'), str):
+            # Exact numeric tokens in a claim must appear in its quoted evidence.
+            # This is only a conservative check, not semantic verification.
+            numbers = lambda text: set(re.findall(r'(?<![\w.])[-+]?\d+(?:[.,]\d+)*(?:%|％)?', text))
+            if not numbers(finding['claim']).issubset(numbers(quote)):
+                continue
             source = selected[idx]
             page = pages[source['page']-1]
             block = next(b for b in page['blocks'] if b['text'] == chunks[idx]['text'] or b['text'].startswith(chunks[idx]['text']))
@@ -248,11 +285,23 @@ def locate_quote(page, block_rect, quote):
     return []
 
 def read_pdf(raw, filename, selected=None, confirmed=False):
+    execution_id = start_execution(filename, selected)
+    try:
+        return _read_pdf(raw, filename, selected, confirmed, execution_id)
+    except Exception:
+        record_event(execution_id, 'execution', 'failed', 'local', '精读未完成，请检查输入或服务状态')
+        raise
+
+def _read_pdf(raw, filename, selected, confirmed, execution_id):
+    record_event(execution_id, 'parse', 'running', 'local', '正在解析 PDF')
     pages = extract_pages(raw)
+    record_event(execution_id, 'parse', 'completed', 'local', 'PDF 共 %d 页' % len(pages))
     matched = matches_paper(pages, selected)
     if selected and not matched and not confirmed:
         raise ValueError('无法确认 PDF 与选中的论文一致，请核对后确认继续')
+    record_event(execution_id, 'analysis', 'running', 'cloud_model', '正在请求云端精读')
     findings, truncated = analyze_pages(pages)
+    record_event(execution_id, 'analysis', 'completed', 'cloud_model', '模型返回可核对的引文')
     doc_id = str(uuid.uuid4())
     DATA.mkdir(exist_ok=True)
     (DATA / (doc_id + '.pdf')).write_bytes(raw)
@@ -274,7 +323,7 @@ def read_pdf(raw, filename, selected=None, confirmed=False):
     events.extend([{'stage':'PDF 上传','detail':filename},{'stage':'本地解析','detail':'共 '+str(len(pages))+' 页'},
                    {'stage':'云端精读','detail':'模型已返回要点'},
                    {'stage':'引用核对','detail':'已检查引文与提取文本一致'}])
-    report = {'id':doc_id,'filename':filename,'findings':findings,'pages':len(pages),'truncated':truncated,'selected':selected,
+    report = {'id':doc_id,'execution_id':execution_id,'filename':filename,'findings':findings,'pages':len(pages),'truncated':truncated,'selected':selected,
               'identity_status': 'matched' if matched else ('user_confirmed' if selected else 'not_selected'),
               'unreadable_pages':[p['page'] for p in pages if not p['blocks']],
               'events':events}
@@ -282,6 +331,7 @@ def read_pdf(raw, filename, selected=None, confirmed=False):
         db.execute('INSERT INTO readings(id,filename,report) VALUES (?,?,?)',(doc_id,filename,json.dumps(report,ensure_ascii=False)))
         db.executemany('INSERT INTO workflow_events(reading_id,seq,event) VALUES (?,?,?)',
                        [(doc_id,i,json.dumps(event,ensure_ascii=False)) for i,event in enumerate(events)])
+    record_event(execution_id, 'execution', 'completed', 'local', '报告已保存')
     return report
 
 if __name__ == '__main__':

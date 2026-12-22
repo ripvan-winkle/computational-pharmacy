@@ -58,6 +58,42 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(saved, report)
         self.assertEqual(app.extract_pages((app.DATA / (report['id'] + '.pdf')).read_bytes())[0]['page'], 1)
 
+    def test_execution_events_persist_in_order_and_resume(self):
+        run_id = app.start_execution('sample.pdf')
+        app.record_event(run_id, 'parse', 'running', 'local', '开始')
+        app.record_event(run_id, 'parse', 'completed', 'local', '完成')
+        app.record_event(run_id, 'execution', 'completed', 'local', '已保存')
+        events = app.execution_events(run_id, after=1)
+        self.assertEqual([event['seq'] for event in events], [2, 3])
+        self.assertEqual(events[-1]['status'], 'completed')
+        with self.assertRaises(ValueError):
+            app.record_event(run_id, 'parse', 'running', 'local', '迟到')
+
+    def test_failure_is_recorded_without_leaking_exception(self):
+        with patch('app.extract_pages', side_effect=RuntimeError('private secret')):
+            with self.assertRaises(RuntimeError):
+                app.read_pdf(self.pdf, 'sample.pdf')
+        with app.connect() as db:
+            run_id, status = db.execute('SELECT id,status FROM execution_runs').fetchone()
+        self.assertEqual(status, 'failed')
+        self.assertEqual(app.execution_events(run_id)[-1]['status'], 'failed')
+        self.assertNotIn('private secret', json.dumps(app.execution_events(run_id)))
+
+    def test_model_structure_and_numeric_conflicts(self):
+        pages = [{'page': 1, 'blocks': [{'text': 'The sample size was 20 participants.', 'rect': [0, 0, 100, 10]}], 'width': 100, 'height': 100, 'origin': 'text'}]
+        def run(findings):
+            payload = {'choices': [{'message': {'content': json.dumps({'findings': findings})}}]}
+            with patch.dict(os.environ, {'NB_API_KEY': 'test'}), patch('urllib.request.urlopen', return_value=FakeResponse(json.dumps(payload).encode())):
+                return app.analyze_pages(pages)
+        for value in (None, [None]):
+            with self.assertRaisesRegex(RuntimeError, '格式无效'):
+                run(value)
+        quote = 'The sample size was 20 participants.'
+        with self.assertRaisesRegex(ValueError, '未返回可核对'):
+            run([{'claim': 'Sample size was 9999', 'chunk_id': 0, 'quote': quote}])
+        verified, _ = run([{'claim': 'Sample size was 20', 'chunk_id': 0, 'quote': quote}])
+        self.assertEqual(len(verified), 1)
+
     def test_missing_key_and_invalid_pdf(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(ValueError, '未配置'):

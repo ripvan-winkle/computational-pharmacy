@@ -1,0 +1,33 @@
+# NB 开发进度
+
+## 接续基线（2026-12-21）
+
+- 分支 main，HEAD d4495e3；`DEV_PROMPT.md` 为已有未跟踪文件，保留。三份 Space 方案及本地原始需求已读取；本次约定 C 为预存案例，不做实时预测。
+- `python3 -B -m unittest -v test_app`：4 项通过，HTTP 测试在创建本地监听 socket 时被当前沙箱以 `PermissionError: Operation not permitted` 拒绝；不等于应用功能通过或失败。
+- Python 可导入 PyMuPDF；Node v22.23.0；Tesseract 可见 eng、chi_sim。未验证 OCR 准确率或模型连接。历史数据与 PDF 保留。
+- T01 部分通过：环境依赖已检查，真实模型、扫描与浏览器链路尚待实测。T02 待做：React / FastAPI、迁移和启动工具未完成。T03 进行中：现有事件在结束时拼接，不是实时事件。T04 受阻：本环境禁止监听端口，真实浏览器、断网冷启动及截图尚未验收。
+- T05–T16 待做；V01–V12 均未验收。不得将历史记录或模拟测试当成真实端到端验收。
+
+## 本次增量：T03 事件持久化基础（部分通过）
+
+- `execution_runs` 保存输入快照和运行状态；`execution_events` 以事务分配每次运行的递增序号。精读在 PDF 解析和云模型调用前后写入事件，异常写失败终态；历史 `readings` 和 `workflow_events` 结构保留。
+- `execution_events(run_id, after)` 支持按序号读取；终态后拒绝写入。事件摘要不保存异常原文。当前仍是同步 `/read`，没有 SSE、前端订阅、重连、attempt、取消或恢复；不能算 T03 完成。旧历史记录无新事件，未迁移。
+- 验证：`python3 -B -m unittest -v test_app`，7 项中 6 项通过；HTTP 测试因沙箱禁止监听本机 socket 而报 PermissionError。`git diff --check` 通过。T01/T04 的真实模型调用、浏览器和离线验收未执行。
+- 下一步：在临时数据库中补充运行生命周期、异步执行和 SSE（提交后发布、Last-Event-ID 续接），前端接入后，在允许监听回环端口的环境重新运行 HTTP 和浏览器验收。保留原始 `/read` 兼容与历史数据，不要把现有事后生成的旧步骤当作实时事件。
+- 工作树：`app.py`、`test_app.py` 已修改，`docs/dev-progress.md` 新建；原有未跟踪 `DEV_PROMPT.md` 保留。尚未提交；当前环境对 `.git` 只读。
+
+## QA 修复接续（2026-12-21）
+
+- QA 阻断 1 部分修复：拒绝结论中未出现在对应原句的数字，显示所有结论为待人工核对；此规则不能核实单位、组别或数字语义，仍不能视为完全解决。新增数字冲突和一致样例的模拟模型测试。
+- QA 阻断 2 代码修复：每次渲染检索列表均清除已选论文；尚未执行浏览器请求头回归，不能标记已验收。
+- QA 高优先级 4：findings 非数组或包含非对象时返回可恢复错误；模拟模型结构测试通过，HTTP 层尚未复测。
+- 验证 `python3 -B -m unittest -v test_app.ReadingTests.test_model_structure_and_numeric_conflicts test_app.ReadingTests.test_reading_persists_verified_quote_and_page`：2/2 通过；`git diff --check` 通过。以上均为模拟测试。
+- 未完成：混合页 OCR、章节完整覆盖、单位及组别冲突、HTTP/浏览器回归、M1–M4 全部交付。下一步优先补充单位与组别证据校验及浏览器验证，再推进异步事件与 SSE。当前 `.git` 只读，未创建提交。
+
+## Mac → 云端接续点
+
+- 分支 `codex/mac-qa-handoff`，基于 d4495e3。包含 T03 持久化基础和上节 QA 修复。早期记录中的“未提交”和监听失败是当时状态。Mac 复跑 8/8 通过，含使用模拟检索和模型的 HTTP 测试。QA 报告记录修复前的验收结果，后续修复尚需回归。
+- 云端空目录可运行 `git clone --branch codex/mac-qa-handoff https://github.com/ripvan-winkle/computational-pharmacy.git`，进入仓库。已有克隆先检查工作区和分支，保留本地修改，再获取并切换到交接分支。不要从旧 main 重新实现。
+- 在仓库根目录运行 `python3 -m venv .venv`、`.venv/bin/python -m pip install -r requirements.txt`、`.venv/bin/python -B -m unittest -v test_app`。启动用 `.venv/bin/python app.py`，使用本机 127.0.0.1:8765。SQLite 自动初始化。扫描样例另需 Tesseract、eng、chi_sim 及正确的 TESSDATA_PREFIX。
+- 云端没有 Mac 的 .env、历史库、PDF、截图或原始需求附件属于预期。继续做混合页 OCR、数字与单位组别校验、选文请求头及异常 HTTP 回归、T02–T04 与后续任务。使用临时库、生成的测试 PDF 和明确标注的模拟响应。真实模型仅用安全注入的后端配置或留待 Mac 复验。缺凭据只阻塞对应验证。
+- 每个可验证增量都更新本文件、测试并提交到开发分支，具备权限时同步远端并核对提交号。工作区切换前确认远端可恢复。不要提交本地材料或密钥。
