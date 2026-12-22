@@ -879,6 +879,7 @@ class ApiMigrationTests(unittest.TestCase):
                 while not server.started and time.monotonic()<deadline: time.sleep(.01)
                 with sync_playwright() as p:
                     browser=p.chromium.launch(headless=True); page=browser.new_page()
+                    page.add_init_script("Object.defineProperty(crypto, 'randomUUID', {value: undefined})")
                     page.goto('http://127.0.0.1:%d/' % sock.getsockname()[1])
                     page.get_by_role('button',name='检索文献',exact=True).click()
                     page.get_by_text('检索词：caffeine AND sleep；返回 2 条').wait_for()
@@ -954,6 +955,7 @@ class ApiMigrationTests(unittest.TestCase):
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(headless=True)
                     page = browser.new_page()
+                    page.add_init_script("Object.defineProperty(crypto, 'randomUUID', {value: undefined})")
                     page.goto('http://127.0.0.1:%d/workspace' % sock.getsockname()[1])
                     panel = page.get_by_role('region', name='工作流实验')
                     panel.get_by_placeholder('输入检索主题').fill('sleep')
