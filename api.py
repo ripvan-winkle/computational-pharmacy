@@ -577,6 +577,23 @@ async def upload_args(request):
     return raw, filename, selected, request.headers.get('x-confirm-mismatch') == 'yes'
 
 
+@api.post('/open-pdf')
+async def open_pdf(request: Request):
+    from open_access import fetch_open_pdf, OpenAccessUnavailable
+    try:
+        data = await session_payload(request)
+        run_id, pmid = data.get('run_id'), data.get('pmid')
+        if type(run_id) is not int or not isinstance(pmid, str):
+            raise ValueError('请选择有效的检索结果')
+        core.find_selected(str(run_id), pmid)
+        raw, version = await asyncio.to_thread(fetch_open_pdf, pmid)
+        return Response(raw, media_type='application/pdf', headers={'X-PMC-Version': version})
+    except OpenAccessUnavailable as exc:
+        return JSONResponse({'error': str(exc)}, status_code=404)
+    except ValueError as exc:
+        return JSONResponse({'error': str(exc)}, status_code=400)
+
+
 @api.post('/read')
 async def read(request: Request):
     try:

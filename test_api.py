@@ -317,6 +317,20 @@ class ApiMigrationTests(unittest.TestCase):
             self.assertEqual(client.post(url + '/execute', json={'path': ['A'], 'request_id': str(uuid.uuid4()), 'expected_revision': confirmed['revision']}).json()['status'], 'completed')
             self.assertTrue(all(call.args[0] == 'metformin AND diabetes' for call in search.call_args_list))
 
+    def test_open_pdf_requires_selection_and_returns_verified_bytes(self):
+        from open_access import OpenAccessUnavailable
+        with patch('app.load_config'), TestClient(api) as client:
+            with core.connect() as db:
+                run_id = db.execute('INSERT INTO runs(query,result) VALUES (?,?)', ('test', json.dumps([{'pmid':'123'}]))).lastrowid
+            with patch('open_access.fetch_open_pdf', return_value=(self.pdf, 'PMC456.1')) as fetch:
+                self.assertEqual(client.post('/open-pdf', json={'run_id':run_id, 'pmid':'456'}).status_code, 400)
+                fetch.assert_not_called()
+                response = client.post('/open-pdf', json={'run_id':run_id, 'pmid':'123'})
+                self.assertEqual(response.content, self.pdf)
+                self.assertEqual(response.headers['x-pmc-version'], 'PMC456.1')
+            with patch('open_access.fetch_open_pdf', side_effect=OpenAccessUnavailable('请上传 PDF')):
+                self.assertEqual(client.post('/open-pdf', json={'run_id':run_id, 'pmid':'123'}).status_code, 404)
+
     def test_workflow_history_distinguishes_ended_request_from_needs_input(self):
         with patch.dict(os.environ, {'LANGCHAIN_TRACING_V2': 'false', 'LANGSMITH_TRACING': 'false'}), \
              patch('app.load_config'), patch('app.search', return_value=[{'pmid': '123', 'title': 'Example'}]), TestClient(api) as client:
@@ -858,6 +872,34 @@ class ApiMigrationTests(unittest.TestCase):
                 self.assertFalse(thread.is_alive())
 
     @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS') == '1', 'Set NB_BROWSER_TESTS=1 to run Chromium tests')
+    def test_lite_selected_paper_automatically_reads_open_pdf(self):
+        from playwright.sync_api import sync_playwright
+        title = 'Participants slept for seven hours after treatment.'
+        paper = {'pmid':'123','title':title,'url':'https://pubmed.ncbi.nlm.nih.gov/123/', 'journal':'Test','date':'2024'}
+        def analyze(pages):
+            return ([{'claim':'Sleep was reported.', 'quote':title,'page':1,
+                      'rect':pages[0]['blocks'][0]['rect'],'width':595,'height':842,'origin':'text'}],False)
+        sock=socket.socket();sock.bind(('127.0.0.1',0));sock.listen(128)
+        server=uvicorn.Server(uvicorn.Config(api,log_level='error'))
+        with patch('app.load_config'), patch('app.search',return_value=[paper]), patch('app.analyze_pages',side_effect=analyze), \
+             patch('open_access.fetch_open_pdf',return_value=(self.pdf,'PMC456.1')) as fetch:
+            thread=threading.Thread(target=server.run,kwargs={'sockets':[sock]},daemon=True);thread.start()
+            try:
+                deadline=time.monotonic()+5
+                while not server.started and time.monotonic()<deadline: time.sleep(.01)
+                with sync_playwright() as p:
+                    browser=p.chromium.launch(headless=True);page=browser.new_page()
+                    page.goto('http://127.0.0.1:%d/' % sock.getsockname()[1])
+                    page.get_by_role('button',name='检索文献',exact=True).click()
+                    page.get_by_role('button',name='选择此论文精读').click()
+                    page.get_by_text('来源：PMID 123',exact=False).wait_for()
+                    fetch.assert_called_once_with('123')
+                    self.assertIn('Sleep was reported.',page.locator('main').inner_text())
+                    browser.close()
+            finally:
+                server.should_exit=True;thread.join(5);sock.close()
+
+    @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS') == '1', 'Set NB_BROWSER_TESTS=1 to run Chromium tests')
     def test_lite_examples_upload_and_history(self):
         from playwright.sync_api import sync_playwright
         title = 'Participants slept for seven hours after treatment.'
@@ -872,7 +914,7 @@ class ApiMigrationTests(unittest.TestCase):
         sock = socket.socket(); sock.bind(('127.0.0.1', 0)); sock.listen(128)
         server = uvicorn.Server(uvicorn.Config(api, log_level='error'))
         other = {**paper, 'pmid':'456', 'title':'A different paper'}
-        with patch('app.load_config'), patch('app.search', return_value=[paper, other]) as search, patch('app.analyze_pages', side_effect=analyze):
+        with patch('app.load_config'), patch('app.search', return_value=[paper, other]) as search, patch('app.analyze_pages', side_effect=analyze), patch('open_access.fetch_open_pdf', side_effect=__import__('open_access').OpenAccessUnavailable('未找到开放全文，请上传 PDF。')):
             thread = threading.Thread(target=server.run, kwargs={'sockets':[sock]}, daemon=True); thread.start()
             try:
                 deadline=time.monotonic()+5

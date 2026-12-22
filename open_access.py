@@ -1,0 +1,55 @@
+"""Retrieve a PMC Open Access PDF only after checking its article identity."""
+import json
+import re
+import urllib.parse
+import urllib.request
+
+
+class OpenAccessUnavailable(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _fetch(url, limit):
+    opener = urllib.request.build_opener(NoRedirect())
+    req = urllib.request.Request(url, headers={'User-Agent': 'NBResearchAssistant/1.0', 'Accept': 'application/json,application/pdf'})
+    with opener.open(req, timeout=20) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise OpenAccessUnavailable('开放全文超过 20 MB，请手动上传。')
+    return data
+
+
+def fetch_open_pdf(pmid):
+    if not isinstance(pmid, str) or not re.fullmatch(r'[0-9]{1,12}', pmid):
+        raise OpenAccessUnavailable('无效的论文编号。')
+    try:
+        params = urllib.parse.urlencode({'ids': pmid, 'idtype': 'pmid', 'format': 'json', 'versions': 'yes', 'tool': 'nb_research_assistant'})
+        data = json.loads(_fetch('https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/?' + params, 1024 * 1024))
+        records = data.get('records', [])
+        if len(records) != 1 or str(records[0].get('pmid')) != pmid:
+            raise OpenAccessUnavailable('未找到可核对身份的开放全文，请上传 PDF。')
+        versions = [item.get('pmcid') for item in records[0].get('versions', []) if item.get('current') is True]
+        if len(versions) != 1 or not isinstance(versions[0], str) or not re.fullmatch(r'PMC[0-9]+\.[0-9]+', versions[0]):
+            raise OpenAccessUnavailable('未找到可用的开放全文版本，请上传 PDF。')
+        version = versions[0]
+        root = 'https://pmc-oa-opendata.s3.amazonaws.com/' + version + '/'
+        meta = json.loads(_fetch(root + version + '.json', 1024 * 1024))
+        if str(meta.get('pmid')) != pmid or meta.get('pmcid') != version.split('.')[0] or str(meta.get('version')) != version.split('.')[1] or meta.get('is_pmc_openaccess') is not True:
+            raise OpenAccessUnavailable('开放全文身份或授权状态无法确认，请上传 PDF。')
+        pdf = meta.get('pdf_url')
+        parsed = urllib.parse.urlsplit(pdf if isinstance(pdf, str) else '')
+        if parsed.scheme != 's3' or parsed.netloc != 'pmc-oa-opendata' or parsed.path != '/' + version + '/' + version + '.pdf':
+            raise OpenAccessUnavailable('该论文没有可用的开放 PDF，请上传 PDF。')
+        raw = _fetch(root + version + '.pdf', 20 * 1024 * 1024)
+        if not raw.startswith(b'%PDF-'):
+            raise OpenAccessUnavailable('开放全文不是有效 PDF，请上传 PDF。')
+        return raw, version
+    except OpenAccessUnavailable:
+        raise
+    except Exception as exc:
+        raise OpenAccessUnavailable('暂时无法获取开放全文，请检查网络或上传 PDF。') from exc

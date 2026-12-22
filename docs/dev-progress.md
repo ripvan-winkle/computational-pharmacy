@@ -293,3 +293,8 @@
 - 五区报告保留引用、覆盖与人工核对提示，原文用 Drawer 打开。示例分别运行 PubMed 英文检索、读取本机最近历史、调用固定来源的吉非替尼预存案例；空节统一提示。
 - `npm --prefix frontend run build` 通过；`NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest discover -q` 使用临时库验证，最终结果见交付记录。视觉空态 1440/820/390 无页面级横向溢出。真实模型与真实历史验收由 Lead 执行。
 - 范围限制：自由问题的 C 仍需明确案例参数，通过原工作台补充；ABC 在 B 完成后提示继续对照，不自动推断案例或声称已完成。未实现 Lite 刷新后恢复运行，原工作台保留既有恢复能力。
+
+## Lite 自动获取开放全文
+
+- 选中论文后通过 PMC ID Converter 和 PMC 开放数据元数据核对 PMID、版本及开放状态，从固定来源获取 PDF 并走既有绑定精读；无法确认、无 PDF 或网络失败时提示手动上传。下载限制 20 MB，拒绝重定向和非固定对象地址。
+- 临时库完整 Chromium 回归 `NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest discover -q` 110/110；模拟覆盖自动精读、无全文回退和错源。真实 PMID 39377163 获取 PMC11985402.1 PDF 成功（3,370,328 字节），未调用真实模型验证自动整条链路。
