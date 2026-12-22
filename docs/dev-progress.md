@@ -63,3 +63,10 @@
 
 - 修正数字提取时汉字紧邻数字被 `\w` 排除的问题；包含英文引文加中文结论、中文引文、多位数、小数百分比的冲突与一致样例。冲突项过滤，一致项仍需人工核对；不代表单位、组别和数字语义自动核实。
 - `python3 -B -m unittest -v test_app.ReadingTests.test_chinese_adjacent_numbers_and_percentages test_app.ReadingTests.test_model_structure_and_numeric_conflicts test_app.ReadingTests.test_matching_quote_does_not_verify_semantics`：3/3 通过，模拟模型。
+
+## M1 T03：浏览器事件流和中断恢复（部分通过）
+
+- 前端上传改为异步执行，展示持久化 SSE 事件；刷新用本地执行 ID 恢复，不重复提交，成功或失败主动关闭 EventSource。身份不匹配继续允许人工确认重试。报告加载失败时保留 ID 供刷新恢复。
+- 同一数据库通过本机文件锁限制单服务；启动时将此前残留 running 任务标记为中断失败。该恢复只在主程序启动路径运行，运行时杀进程恢复尚未做真实进程级测试。
+- `NB_BROWSER_TESTS=1 python3 -B -m unittest -v test_app`：17/17 通过，含本机 Chromium、临时库及模拟模型；验证刷新后仅一次模型调用、成功/失败各关闭事件流、选文隔离、重启恢复逻辑与锁。OCR 环境有 Tesseract 参数警告。
+- 未完成：真实模型、真实浏览器在线及离线冷启动验收；SSE 心跳、attempt、并发及取消；报告完成后仍显示旧版合成事件，实时与回放尚未共用渲染。T03 仍为部分通过。

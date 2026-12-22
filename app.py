@@ -1,11 +1,14 @@
 """Local NB prototype. Run with python3 app.py."""
 import json
+import fcntl
+import hashlib
 import os
 import re
 import uuid
 import sqlite3
 import threading
 import time
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -67,6 +70,23 @@ def execution_events(run_id, after=0):
         rows = db.execute('SELECT seq,stage,status,origin,summary,created FROM execution_events WHERE run_id=? AND seq>? ORDER BY seq', (run_id, after)).fetchall()
     return [{'run_id': run_id, 'seq': seq, 'stage': stage, 'status': status, 'origin': origin,
              'summary': summary, 'created': created} for seq, stage, status, origin, summary, created in rows]
+
+def recover_interrupted_executions():
+    with connect() as db:
+        running = [row[0] for row in db.execute("SELECT id FROM execution_runs WHERE status='running'")]
+    for run_id in running:
+        record_event(run_id, 'execution', 'failed', 'local', '服务已重启，之前的执行中断，请重新提交')
+
+def acquire_server_lock():
+    # Only the sole server owning this database may mark interrupted runs.
+    name = hashlib.sha256(str(DB.resolve()).encode()).hexdigest()
+    lock = open(Path(tempfile.gettempdir()) / ('nb-server-' + name + '.lock'), 'a')
+    try:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        raise RuntimeError('该数据库已有服务运行')
+    return lock
 
 def search(query):
     base = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'
@@ -344,8 +364,11 @@ def read_pdf(raw, filename, selected=None, confirmed=False, execution_id=None):
     execution_id = execution_id or start_execution(filename, selected)
     try:
         return _read_pdf(raw, filename, selected, confirmed, execution_id)
-    except Exception:
-        record_event(execution_id, 'execution', 'failed', 'local', '精读未完成，请检查输入或服务状态')
+    except Exception as exc:
+        message = '精读未完成，请检查输入或服务状态'
+        if isinstance(exc, ValueError) and str(exc) == '无法确认 PDF 与选中的论文一致，请核对后确认继续':
+            message = str(exc)
+        record_event(execution_id, 'execution', 'failed', 'local', message)
         raise
 
 def _read_pdf(raw, filename, selected, confirmed, execution_id):
@@ -394,5 +417,7 @@ def _read_pdf(raw, filename, selected, confirmed, execution_id):
 if __name__ == '__main__':
     load_config()
     connect().close()
+    server_lock = acquire_server_lock()
+    recover_interrupted_executions()
     print('NB 正在运行 http://127.0.0.1:8765', flush=True)
     ThreadingHTTPServer(('127.0.0.1',8765),Handler).serve_forever()

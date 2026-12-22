@@ -80,6 +80,20 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(app.execution_events(run_id)[-1]['status'], 'failed')
         self.assertNotIn('private secret', json.dumps(app.execution_events(run_id)))
 
+    def test_restart_recovery_requires_single_server_lock(self):
+        lock = app.acquire_server_lock()
+        try:
+            with self.assertRaisesRegex(RuntimeError, '已有服务'):
+                app.acquire_server_lock()
+            run_id = app.start_execution('sample.pdf')
+            app.record_event(run_id, 'parse', 'running', 'local', '开始')
+            app.recover_interrupted_executions()
+            events = app.execution_events(run_id)
+            self.assertEqual(events[-1]['status'], 'failed')
+            self.assertIn('服务已重启', events[-1]['summary'])
+        finally:
+            lock.close()
+
     def test_model_structure_and_numeric_conflicts(self):
         pages = [{'page': 1, 'blocks': [{'text': 'The sample size was 20 participants.', 'rect': [0, 0, 100, 10]}], 'width': 100, 'height': 100, 'origin': 'text'}]
         def run(findings):
@@ -274,7 +288,7 @@ class ReadingTests(unittest.TestCase):
                 browser = playwright.chromium.launch(headless=True)
                 page = browser.new_page()
                 requests = []
-                page.on('request', lambda req: requests.append(req) if req.url.endswith('/read') else None)
+                page.on('request', lambda req: requests.append(req) if req.url.endswith('/executions') and req.method == 'POST' else None)
                 page.goto('http://127.0.0.1:%d/' % server.server_port)
                 page.locator('summary').click()
                 page.get_by_role('button', name='first ·', exact=False).click()
@@ -310,6 +324,53 @@ class ReadingTests(unittest.TestCase):
                 self.assertEqual(str(report['selected']['run_id']), requests[-1].headers['x-run-id'])
                 browser.close()
         finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS') == '1', 'Set NB_BROWSER_TESTS=1 to run Chromium tests')
+    def test_browser_refresh_resume_and_stream_close(self):
+        from playwright.sync_api import sync_playwright
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+        def model(pages):
+            calls.append(1)
+            entered.set()
+            if len(calls) == 2:
+                raise RuntimeError('secret')
+            if not release.wait(10): raise RuntimeError('timeout')
+            return ([{'claim': 'Sleep was reported.', 'quote': 'Participants slept for seven hours after treatment.',
+                      'page': 1, 'rect': pages[0]['blocks'][0]['rect'], 'width': 595, 'height': 842, 'origin': 'text'}], False)
+        server = app.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with patch('app.analyze_pages', side_effect=model), sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                page = browser.new_page()
+                page.add_init_script("""window.closedStreams=0; const closeStream=EventSource.prototype.close;
+                    EventSource.prototype.close=function(){window.closedStreams++; return closeStream.call(this)};""")
+                page.goto('http://127.0.0.1:%d/' % server.server_port)
+                page.locator('#pdf').set_input_files({'name': 'test.pdf', 'mimeType': 'application/pdf', 'buffer': self.pdf})
+                page.locator('#read').click()
+                self.assertTrue(entered.wait(3))
+                page.wait_for_function("localStorage.getItem('nb-active-execution') !== null")
+                page.reload()
+                page.wait_for_function("document.querySelector('#events').textContent.includes('analysis')")
+                release.set()
+                page.wait_for_function("document.querySelector('#read-status').textContent.includes('现场结果')")
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(page.evaluate('window.closedStreams'), 1)
+                self.assertIsNone(page.evaluate("localStorage.getItem('nb-active-execution')"))
+                page.locator('#pdf').set_input_files({'name': 'test.pdf', 'mimeType': 'application/pdf', 'buffer': self.pdf})
+                page.locator('#read').click()
+                page.wait_for_function("document.querySelector('#read-status').textContent.includes('精读未完成')")
+                self.assertEqual(page.evaluate('window.closedStreams'), 2)
+                self.assertIsNone(page.evaluate("localStorage.getItem('nb-active-execution')"))
+                self.assertNotIn('secret', page.locator('#read-status').inner_text())
+                browser.close()
+        finally:
+            release.set()
             server.shutdown()
             server.server_close()
             thread.join()
