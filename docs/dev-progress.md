@@ -128,3 +128,8 @@
 - 选择论文、切换检索或转独立精读时清理旧报告、定位与待上传文件，历史可回看；执行或检索期间锁定选文/检索和上传，避免迟到结果落入新选文上下文。回放入口不锁定。
 - 安全白名单向事件传递可辨识的损坏/加密/超限 PDF 等错误，其余异常仍脱敏；界面不再重复“精读未完成”。
 - `cd frontend && npm run build` 通过；`NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -v test_api.ApiMigrationTests.test_react_candidate_workflow_and_replay test_app.ReadingTests.test_failure_is_recorded_without_leaking_exception` 2/2 通过；追加错误文本断言单独复测通过。临时库、模拟模型；覆盖新选文清理页图及待上传文件、执行中禁选其他论文、回放可访问、损坏 PDF 可辨识且不泄露异常。真实模型待独立验收。
+
+## M2 T05：筛选反馈补修
+
+- React 筛选忽略首尾空格，显示当前可见/总记录数、无匹配提示和清空按钮；占位提示补充日期。
+- `cd frontend && npm run build` 及 `NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -v test_api.ApiMigrationTests.test_react_candidate_workflow_and_replay` 通过；模拟双条记录验证空格匹配、零匹配、计数与清空，真实多条数据待独立复验。
