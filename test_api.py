@@ -676,6 +676,9 @@ class ApiMigrationTests(unittest.TestCase):
                     page.get_by_role('button', name='查看原文', exact=False).click()
                     page.wait_for_function("document.querySelector('.page canvas')?.dataset.ready === 'true'")
                     self.assertEqual(page.locator('.mark').count(), 1)
+                    page.wait_for_function("(() => {const r=document.querySelector('.mark').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0})()")
+                    page.get_by_role('button', name='查看原文', exact=False).click()
+                    page.wait_for_function("(() => {const r=document.querySelector('.mark').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0})()")
                     original_width = page.locator('.page canvas').bounding_box()['width']
                     page.get_by_role('button', name='放大').click()
                     page.get_by_text('150%', exact=False).wait_for()
@@ -904,6 +907,12 @@ class ApiMigrationTests(unittest.TestCase):
                     self.assertTrue(finished.wait(3))
                     panel.get_by_text('工作流 · completed', exact=False).wait_for()
                     self.assertIn('文献检索', panel.inner_text())
+                    page.locator('summary').get_by_text('历史检索', exact=True).click()
+                    page.get_by_role('button', name='sleep ·', exact=False).wait_for()
+                    page.get_by_placeholder('输入 PubMed 检索词').fill('second topic')
+                    page.get_by_role('button', name='检索文献', exact=True).click()
+                    page.get_by_text('检索完成，共 1 条', exact=False).wait_for()
+                    panel.get_by_label('历史检索').locator('option').filter(has_text='second topic').wait_for(state='attached')
                     browser.close()
             finally:
                 release.set()
