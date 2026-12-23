@@ -122,7 +122,18 @@ def run_visitor(run_id,mode,prompt):
             if result['status']!='ready':
                 update(DATA,run_id,{'status':result['status'],'message':result.get('reason','请补充信息。'),'plan':result})
             else:
-                update(DATA,run_id,{'status':'partial','message':'规划已完成，工具执行将在后续版本接入。','plan':result})
+                from demo_free import run as run_free
+                folder=DATA/'runs'/run_id
+                def save_free_pdf(raw):
+                    fd,tmp=tempfile.mkstemp(prefix='.pdf-',dir=folder)
+                    try:
+                        with os.fdopen(fd,'wb') as out:out.write(raw);out.flush();os.fsync(out.fileno())
+                        os.replace(tmp,folder/'document.pdf')
+                    finally:
+                        if os.path.exists(tmp):os.unlink(tmp)
+                    update(DATA,run_id,{'document_sha256':hashlib.sha256(raw).hexdigest()})
+                def publish_free(value):update(DATA,run_id,value)
+                run_free(result,publish_free,save_free_pdf)
         else:
             from demo_pipeline import run
             folder=DATA/'runs'/run_id

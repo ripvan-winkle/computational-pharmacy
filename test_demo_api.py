@@ -149,7 +149,7 @@ class IsolatedDemoTests(unittest.TestCase):
                                                    {'stage':'prediction','title':'预测','status':'completed','output':{'target':None,'raw':[],'count':0,'model':'test','notice':'test'}}]})
         (Path(self.tmp.name)/'accepted.json').write_text(json.dumps({'status':'completed','events':[{'stage':'pubmed','title':'历史检索','status':'completed'}]}))
         plan={'status':'ready','tools':['A'],'query':'caffeine','drug':'','pmid':'','reason':'检索文献'}
-        with patch('demo_pipeline.run',side_effect=fake_run), patch('demo_api.verified_pdf',return_value=True), patch('demo_planner.plan',return_value=plan):
+        with patch('demo_pipeline.run',side_effect=fake_run), patch('demo_api.verified_pdf',return_value=True), patch('demo_planner.plan',return_value=plan), patch('demo_free.run',side_effect=lambda plan,publish,save:publish({'status':'partial','message':'工具执行将在后续版本接入。','plan':plan})):
             thread=threading.Thread(target=server.run,kwargs={'sockets':[sock]},daemon=True);thread.start()
             try:
                 for _ in range(500):

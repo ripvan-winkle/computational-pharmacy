@@ -314,3 +314,9 @@
 - 首页默认空白；点击预设填入固定问题，修改后走自由规划。规划器约束七种 A/B/C 组合、药名出处、PMID 和输入格式，不执行模型指定 URL 或路径；当前自由模式只返回规划，尚不调用 A/B/C。
 - 创建与启动分离：创建响应丢失不会产生外调，同凭证启动幂等；PDF.js 使用任务请求头，访问时核验凭证和哈希。终态过期任务在新建时清理，运行/等待上传不清理；服务重启标记中断任务。固定回放继续使用独立文件。
 - `NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -v test_demo_api test_demo_planner test_demo_pipeline`：12/12 通过；模拟规划和固定任务，尚未验证真实自由路由模型。前端构建通过。
+
+## V1.1 D03/D04：自由检索与独立预测候选
+
+- 自由任务接入 PubMed 检索、PMID 去重、可核对 DOI/PMCID、候选排序和 PMC 开放 PDF 尝试；指定 PMID 只查指定文献。若无可用全文，保留候选并进入等待；B 精读及上传尚未接入，不宣称完整分析。
+- C 独立使用 PubChem 确认单一 CID 与 SMILES，再仅以 SMILES 调用 ChEMBL；保存完整结果及人源子集，保留三列原始分类。结构歧义或服务失败保留其他步骤的结果。
+- 临时目录 `NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -q test_demo_api test_demo_planner test_demo_free test_demo_pipeline` 18/18 通过，覆盖首篇失败次篇成功、指定 PMID 不换文、B 无 PMID 待上传、来源不符及预测请求体。真实 PubChem/ChEMBL 咖啡因 CID 2519 返回 339 条、人源 255 条，脱敏原始记录 `/private/tmp/v11-caffeine-prediction.json`；真实规划器及完整访客浏览器链未验。

@@ -48,5 +48,4 @@ def plan(question,proposer=propose):
     if 'C' in tools and (not drug or drug.casefold() not in question.casefold()):return {'status':'needs_input','reason':'请明确一种小分子药物名称。'}
     if pmid and (not pmid.isascii() or not pmid.isdigit() or not re.search(r'(?<!\d)'+re.escape(pmid)+r'(?!\d)',question)):
         return {'status':'needs_input','reason':'请明确要精读的 PMID。'}
-    if 'B' in tools and 'A' not in tools and not pmid:return {'status':'needs_input','reason':'请提供要精读的 PMID 或先检索论文。'}
-    return {'status':'ready','tools':tools,'query':query,'drug':drug,'pmid':pmid,'reason':reason}
+    return {'status':'ready','tools':tools,'query':query,'drug':drug,'pmid':pmid,'reason':reason,'requires_document': 'B' in tools and 'A' not in tools and not pmid}
