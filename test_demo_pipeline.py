@@ -11,7 +11,7 @@ class DemoPipelineTests(unittest.TestCase):
         import fitz
         doc=fitz.open()
         for text in ('title', 'human 5-HT3A receptors in cells were examined experimentally using methods',
-                     'ondansetron (1 nM) and d-tubocurarine (20 µM)\nthe inhibition obtained with d-tubocurarine and ondansetron was reduced at higher 5-HT concentrations'):
+                     'As a control, ondansetron (1 nM) and d-tubocurarine (20 µM)\nthe inhibition obtained with d-tubocurarine and ondansetron was reduced at higher 5-HT concentrations'):
             doc.new_page().insert_text((40,80),text)
         for _ in range(6):doc.new_page()
         raw=doc.tobytes();doc.close()
@@ -23,7 +23,7 @@ class DemoPipelineTests(unittest.TestCase):
         outputs=[{'esearchresult':{'idlist':['26191003']}}, {'result':{'26191003':{'uid':'26191003','title':'test title'}}},
                  {'PropertyTable':{'Properties':[{'CID':4595,'SMILES':'fixed'}]}},
                  [{'target_chemblid':'CHEMBL1899','organism':'Homo sapiens','70%':'empty','80%':'active','90%':'both'}]]
-        model=[{'claim':'Other result.', 'quote':'human 5-HT3A receptors', 'chunk_id':0}, {'claim':'Evidence requires review.', 'quote':'ondansetron (1 nM)', 'chunk_id':1}]
+        model=[{'claim':'图注显示对照结果。', 'quote':'ondansetron (1 nM)', 'chunk_id':0}, {'claim':'Evidence requires review.', 'quote':'ondansetron (1 nM)', 'chunk_id':0}]
         saved={};events=[]
         with patch('demo_pipeline.request_json',side_effect=outputs), patch('demo_pipeline.fetch_open_pdf',return_value=(raw,'PMC4490227.1')), \
              patch('demo_pipeline.hashlib.sha256',side_effect=fakehash),patch('demo_pipeline.targeted_findings',return_value=model):

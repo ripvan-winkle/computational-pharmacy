@@ -5,7 +5,7 @@ import './lite.css';
 
 type Quote={page:number;quote:string;rects:number[][];width:number;height:number};
 type Event={stage:string;title:string;status:string;input?:unknown;output?:any;source?:string;error?:string;elapsed_ms?:number};
-const REPRO:Record<string,string>={pubmed:'在 PubMed 中检索 26191003[pmid]，核对论文题名与 PMID。',pdf:'在 PMC 获取 PMC4490227.1，核对 SHA-256 和第 2、3 页。',structure:'访问 PubChem CID 4595，取得 SMILES；记录结构版本。',prediction:'向 ChEMBL 靶点预测服务只提交上述 SMILES，保存完整返回；按靶点 ID 与物种核对原始分类。',analysis:'将第 2、3 页文本发给配置模型；逐条核对引用与原文，模型输出仅供人工复核。',comparison:'核对相同化合物、人源靶点及论文实验条件；区分 active、inactive、both 与 empty。'};
+const REPRO:Record<string,string>={pubmed:'在 PubMed 中检索 26191003[pmid]，核对论文题名与 PMID。',pdf:'在 PMC 获取 PMC4490227.1，核对 SHA-256 和第 2、3 页。',structure:'访问 PubChem CID 4595，取得 SMILES；记录结构版本。',prediction:'向 ChEMBL 靶点预测服务只提交上述 SMILES，保存完整返回；按靶点 ID 与物种核对原始分类。',analysis:'将第 3 页对照实验正文发给配置模型；逐条核对引用与原文，模型输出仅供人工复核。',comparison:'核对相同化合物、人源靶点及论文实验条件；区分 active、inactive、both 与 empty。'};
 const CLASS_LABEL:Record<string,string>={active:'活性类',inactive:'非活性类',both:'两类均可能，无法区分',empty:'未给出分类'};
 const describeClass=(value:unknown)=>{const key=typeof value==='string'?value:'未知';return key+'（'+(CLASS_LABEL[key]||'未识别')+'）'};
 const QUESTION='请检索并精读一篇关于昂丹司琼的研究，预测它可能作用的人体蛋白靶点，并用论文原文核对预测结果。';
