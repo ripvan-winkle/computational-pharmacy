@@ -41,5 +41,5 @@ def compare(report,structure,prediction):
                 else:item['status']='needs_review';item['reason']='原文包含药物、人源和精确靶点编号；实验语义与分类仍需人工核对。'
             items.append(item)
     if not items:
-        return {'status':'needs_review','message':'未在已核验引文中同时找到药物与精确靶点编号；无法判断模型覆盖或论文是否有证据。','items':[]}
-    return {'status':'needs_review','message':'以下仅为文本和编号对照，不代表实验语义或结论已核实。','items':items}
+        return {'status':'needs_review','message':'自动对照要求同一引文同时写明药物与精确 ChEMBL 靶点编号。许多论文只写靶点名称，因此无法自动对齐；无法判断模型覆盖或论文是否有证据，请人工核对。','items':[]}
+    return {'status':'needs_review','message':'以下仅为同一引文的文本与编号线索，不能证明直接实验或结论可靠，需人工核对。','items':items}

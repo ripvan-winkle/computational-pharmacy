@@ -209,6 +209,16 @@ class IsolatedDemoTests(unittest.TestCase):
                     page.goto('http://127.0.0.1:%d/demo/'%sock.getsockname()[1])
                     self.assertEqual(page.get_by_label('科研问题').input_value(),'')
                     self.assertTrue(page.get_by_role('button',name='开始分析').is_disabled())
+                    starts=[]
+                    page.on('request',lambda req:starts.append(req.url) if req.url.endswith('/start') and req.method=='POST' else None)
+                    page.get_by_label('科研问题').fill('检索 caffeine 文献')
+                    def lose_created_response(route):
+                        route.fetch();route.abort()
+                    page.route('**/demo/api/runs',lose_created_response)
+                    page.get_by_role('button',name='开始分析').click()
+                    page.get_by_text('任务创建响应未确认',exact=False).wait_for()
+                    self.assertEqual(starts,[])
+                    page.unroute('**/demo/api/runs',lose_created_response)
                     page.get_by_role('button',name='昂丹司琼科研证据链示例').click()
                     self.assertNotIn('5-HT3A',page.get_by_label('科研问题').input_value())
                     page.get_by_label('科研问题').fill('检索 caffeine 文献')
