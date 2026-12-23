@@ -2,3 +2,16 @@
 
 .lite-selected-upload{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;padding:12px;background:#f2f7ff;border:1px solid #d7e8fb;border-radius:8px}.lite-selected-upload p{width:100%;margin:0}.lite-selected-upload input{max-width:100%}
 .lite pre { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+
+.lite-upload{margin-top:20px;padding:16px;border:1px solid #e6edf5;border-radius:8px;background:#f8fafc}
+.lite-upload-heading{display:flex;align-items:baseline;gap:8px 16px;flex-wrap:wrap;margin-bottom:12px}
+.lite-upload-heading strong{color:#111827;font-weight:600}
+.lite-upload-heading span,.lite-upload-note,.lite-example-row,.lite-disclaimer{color:#64748b}
+.lite-upload .ant-upload-list{max-width:460px}
+.lite-upload .lite-upload-note{margin:10px 0 0;line-height:1.6}
+.lite-example-row{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:14px 0 8px}
+.lite-example-row .ant-btn-link{padding-inline:8px}
+.lite-compose .lite-disclaimer{margin:0 0 16px;line-height:1.6}
+.lite-compose-actions{display:flex}
+.lite-result .ant-upload-wrapper{display:block;margin:8px 0}
+.lite-result .ant-upload-list{max-width:460px}

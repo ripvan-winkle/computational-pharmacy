@@ -121,9 +121,20 @@ class ImageAndGeneralTests(unittest.TestCase):
                 with sync_playwright() as p:
                     browser=p.chromium.launch(headless=True);page=browser.new_page()
                     page.goto('http://127.0.0.1:%d/demo/'%sock.getsockname()[1])
-                    page.get_by_label('上传论文图片').set_input_files({'name':'sample.png','mimeType':'image/png','buffer':sample_image()})
+                    uploads=[]
+                    page.on('request',lambda req:uploads.append(req.url) if '/images' in req.url and req.method=='POST' else None)
+                    page.get_by_label('上传论文图片').set_input_files([
+                        {'name':'first.png','mimeType':'image/png','buffer':sample_image()},
+                        {'name':'sample.png','mimeType':'image/png','buffer':sample_image()}])
+                    self.assertEqual(page.locator('.ant-upload-list-item').count(),2)
+                    page.locator('.ant-upload-list-item').first.get_by_role('button').click()
+                    page.get_by_text('first.png').wait_for(state='hidden')
+                    self.assertEqual(page.locator('.ant-upload-list-item').count(),1)
+                    self.assertIn('sample.png',page.locator('.ant-upload-list').inner_text())
+                    self.assertEqual(uploads,[])
                     page.get_by_role('button',name='开始分析').click()
                     page.get_by_text('样本量为20人').wait_for()
+                    self.assertEqual(len(uploads),1)
                     self.assertIn('未匹配检索文献',page.locator('main').inner_text())
                     self.assertIn('The sample size was 20 participants.',page.locator('main').inner_text())
                     page.get_by_role('button',name='新任务').click()
