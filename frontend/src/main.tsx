@@ -5,6 +5,7 @@ import './style.css';
 import {PdfViewer} from './PdfViewer';
 import {WorkflowPanel} from './WorkflowPanel';
 import {Lite} from './Lite';
+import {Demo} from './Demo';
 
 type Paper = {pmid:string;title:string;journal:string;date:string;url:string;abstract?:string;material_status?:string};
 type Run = {id:number;query:string;created:string;result:Paper[]};
@@ -56,4 +57,4 @@ function App(){
  <section className="workspace-section"><h2>3 · 离线回放</h2><p>读取本机保存的检索、选文、精读与原文。</p>{readings.map(row=><Button className="history" key={row.id} onClick={()=>{setReplay({data:row.report,step:0,created:row.created});setFinding(null)}}>{row.filename} · {row.created} UTC</Button>)}{replay&&<div><Button onClick={()=>{setFinding(null);setReplay({...replay,step:Math.max(0,replay.step-1)})}}>上一步</Button><Button onClick={()=>{setFinding(null);setReplay({...replay,step:Math.min(replay.data.events.length,replay.step+1)})}}>下一步</Button><Button onClick={()=>{setReplay(null);setFinding(null)}}>退出回放</Button></div>}</section><WorkflowPanel dataRevision={dataRevision} onDataChanged={()=>{void loadHistory();void loadReadings()}} onOpenReport={(id,historical)=>{void openWorkflowReport(id,historical)}}/></main>
 }
 
-createRoot(document.getElementById('root')!).render(<ConfigProvider button={{autoInsertSpace:false}} theme={{token:{colorPrimary:'#005ce6',colorInfo:'#005ce6',colorBorder:'#e6edf5',colorText:'#111827',colorTextSecondary:'#64748b',colorTextPlaceholder:'#64748b',borderRadius:8,controlHeight:32,fontSize:14,fontFamily:'var(--font-sans)'},components:{Button:{borderRadius:6,primaryShadow:'0 6px 14px rgba(22,119,255,.16)'},Input:{hoverBorderColor:'#b9d7ff',activeBorderColor:'#1677ff'}}}}>{location.pathname==='/workspace'?<App/>:<Lite/>}</ConfigProvider>);
+createRoot(document.getElementById('root')!).render(<ConfigProvider button={{autoInsertSpace:false}} theme={{token:{colorPrimary:'#005ce6',colorInfo:'#005ce6',colorBorder:'#e6edf5',colorText:'#111827',colorTextSecondary:'#64748b',colorTextPlaceholder:'#64748b',borderRadius:8,controlHeight:32,fontSize:14,fontFamily:'var(--font-sans)'},components:{Button:{borderRadius:6,primaryShadow:'0 6px 14px rgba(22,119,255,.16)'},Input:{hoverBorderColor:'#b9d7ff',activeBorderColor:'#1677ff'}}}}>{location.pathname==='/demo/'?<Demo/>:location.pathname==='/workspace'?<App/>:<Lite/>}</ConfigProvider>);
