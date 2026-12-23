@@ -154,6 +154,7 @@ class IsolatedDemoTests(unittest.TestCase):
             url='/demo/api/runs/'+run_id+'/document'
             headers={'X-Run-Token':token,'X-Run-Version':str(state['version']),'X-Pmid':'123','Content-Type':'application/pdf'}
             self.assertEqual(client.post(url,content=b'%PDF-bad',headers=headers).status_code,400)
+            self.assertEqual(client.post(url,content=b'\x89PNG\r\n\x1a\n',headers=headers).status_code,400)
             self.assertEqual(client.post(url,content=pdf('Different paper'),headers=headers).status_code,400)
             self.assertEqual(client.post(url,content=pdf(title+' PMID: 999'),headers=headers).status_code,400)
             self.assertEqual(client.post(url,content=pdf(title),headers={**headers,'X-Pmid':'456'}).status_code,400)
@@ -195,6 +196,7 @@ class IsolatedDemoTests(unittest.TestCase):
         server=uvicorn.Server(uvicorn.Config(demo_api.app,log_level='error'))
         def fake_run(publish,save,load):
             publish({'status':'completed','events':[{'stage':'pubmed','title':'检索指定文献','status':'completed','input':{'query':'26191003[pmid]'},'output':{'pmid':'26191003'}},
+                                                   {'stage':'pdf','title':'获取全文','status':'completed','output':{'pmid':'26191003','pmcid_version':'PMC4490227.1','source':'test','quotes':[]}},
                                                    {'stage':'prediction','title':'预测','status':'completed','output':{'target':None,'raw':[],'count':0,'model':'test','notice':'test'}}]})
         (Path(self.tmp.name)/'accepted.json').write_text(json.dumps({'status':'completed','events':[{'stage':'pubmed','title':'历史检索','status':'completed'}]}))
         plan={'status':'ready','tools':['A'],'query':'caffeine','drug':'','pmid':'','reason':'检索文献'}
@@ -230,6 +232,12 @@ class IsolatedDemoTests(unittest.TestCase):
                     page.get_by_role('button',name='昂丹司琼科研证据链示例').click()
                     page.get_by_role('button',name='开始分析').click()
                     page.get_by_text('检索指定文献').wait_for()
+                    self.assertEqual(page.get_by_role('link',name='PubMed 论文详情',exact=False).get_attribute('href'),'https://pubmed.ncbi.nlm.nih.gov/26191003/')
+                    self.assertEqual(page.get_by_role('link',name='PMC 开放全文',exact=False).get_attribute('href'),'https://pmc.ncbi.nlm.nih.gov/articles/PMC4490227/')
+                    self.assertIn('Identification of Glycyrrhiza',page.locator('main').inner_text())
+                    self.assertIn('预设工作流',page.locator('main').inner_text())
+                    page.get_by_label('科研问题').fill('准备下一次自由问题')
+                    self.assertIn('预设工作流',page.locator('main').inner_text())
                     page.get_by_text('本次模型结果未覆盖指定人源靶点',exact=False).wait_for()
                     page.get_by_role('button',name='历史回放').click()
                     page.get_by_text('历史检索').wait_for()
