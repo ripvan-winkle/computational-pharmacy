@@ -89,6 +89,30 @@ async def start(request:Request):
     return {'status':'running'}
 
 
+@app.post('/demo/api/runs')
+async def create_visitor_run(request:Request):
+    from demo_runs import create
+    raw=b''
+    async for chunk in request.stream():
+        raw+=chunk
+        if len(raw)>8192:return JSONResponse({'error':'请求过长'},status_code=413)
+    try:
+        payload=json.loads(raw)
+        state,credential=create(DATA,payload,request.headers.get('X-Run-Token'))
+        return JSONResponse({'run':state,**({'token':credential} if credential else {})},status_code=201 if credential else 200,
+                            headers={'Cache-Control':'no-store'})
+    except FileExistsError:return JSONResponse({'error':'任务编号已使用'},status_code=409)
+    except (ValueError,UnicodeError,json.JSONDecodeError):return JSONResponse({'error':'请求格式无效'},status_code=400)
+
+
+@app.get('/demo/api/runs/{run_id}')
+def visitor_run(run_id:str,request:Request):
+    from demo_runs import get,public
+    state=get(DATA,run_id,request.headers.get('X-Run-Token'))
+    if not state:return JSONResponse({'error':'任务不存在或不可访问'},status_code=404,headers={'Cache-Control':'no-store'})
+    return JSONResponse(public(state),headers={'Cache-Control':'no-store'})
+
+
 @app.get('/demo/api/replay')
 def replay():
     record=read_record('accepted.json')

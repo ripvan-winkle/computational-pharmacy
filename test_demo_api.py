@@ -1,10 +1,13 @@
 import json
+import hashlib
 import os
 import socket
 import tempfile
 import threading
 import time
 import unittest
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 from fastapi.testclient import TestClient
@@ -46,6 +49,50 @@ class IsolatedDemoTests(unittest.TestCase):
                 self.assertEqual(client.get('/demo/api/status').json()['status'],'completed')
                 self.assertEqual(client.get('/demo/api/replay').json()['events'][0]['stage'],'accepted')
         finally:release.set()
+
+    def test_visitor_tasks_are_private_and_idempotent(self):
+        with TestClient(demo_api.app) as client:
+            a={'mode':'free','prompt':'Topic A','request_id':str(uuid.uuid4())}
+            b={'mode':'free','prompt':'Topic B','request_id':str(uuid.uuid4())}
+            first=client.post('/demo/api/runs',json=a)
+            second=client.post('/demo/api/runs',json=b)
+            self.assertEqual((first.status_code,second.status_code),(201,201))
+            token_a=first.json()['token']; token_b=second.json()['token']
+            self.assertNotEqual(token_a,token_b)
+            url='/demo/api/runs/'+a['request_id']
+            self.assertEqual(client.get(url).status_code,404)
+            self.assertEqual(client.get(url,headers={'X-Run-Token':token_b}).status_code,404)
+            self.assertEqual(client.get(url,headers={'X-Run-Token':token_a}).json()['prompt'],'Topic A')
+            self.assertEqual(client.post('/demo/api/runs',json=a).status_code,409)
+            replay=client.post('/demo/api/runs',json=a,headers={'X-Run-Token':token_a})
+            self.assertEqual(replay.status_code,200)
+            self.assertNotIn('token',replay.json())
+            self.assertEqual(client.post('/demo/api/runs',json={**a,'prompt':'changed'},headers={'X-Run-Token':token_a}).status_code,409)
+            self.assertEqual(len([p for p in (Path(self.tmp.name)/'runs').iterdir() if p.is_dir()]),2)
+            for secret in (token_a,token_b):
+                self.assertNotIn(secret,(Path(self.tmp.name)/'runs'/a['request_id']/'state.json').read_text())
+            self.assertEqual(client.get('/demo/api/status').json()['status'],'idle')
+
+    def test_visitor_task_expiry_and_input_validation(self):
+        with TestClient(demo_api.app) as client:
+            self.assertEqual(client.post('/demo/api/runs',json={'mode':'fixed','prompt':'override','request_id':str(uuid.uuid4())}).status_code,400)
+            self.assertEqual(client.post('/demo/api/runs',json={'mode':'free','prompt':'','request_id':str(uuid.uuid4())}).status_code,400)
+            with patch('demo_runs.time.time',return_value=1):
+                created=client.post('/demo/api/runs',json={'mode':'free','prompt':'A','request_id':str(uuid.uuid4())}).json()
+            with patch('demo_runs.time.time',return_value=86402):
+                self.assertEqual(client.get('/demo/api/runs/'+created['run']['request_id'],headers={'X-Run-Token':created['token']}).status_code,404)
+
+    def test_concurrent_duplicate_creates_only_one_task_and_preserves_replay(self):
+        root=Path(self.tmp.name)
+        replay=root/'accepted.json';replay.write_text('{"status":"completed","events":[]}')
+        before=hashlib.sha256(replay.read_bytes()).hexdigest()
+        body={'mode':'free','prompt':'test','request_id':str(uuid.uuid4())}
+        def submit(_):
+            with TestClient(demo_api.app) as client:return client.post('/demo/api/runs',json=body).status_code
+        with ThreadPoolExecutor(max_workers=8) as pool:results=list(pool.map(submit,range(8)))
+        self.assertEqual(results.count(201),1)
+        self.assertEqual(results.count(409),7)
+        self.assertEqual(hashlib.sha256(replay.read_bytes()).hexdigest(),before)
 
     @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS')=='1','Chromium disabled')
     def test_demo_browser_fixed_question_and_isolated_replay(self):
