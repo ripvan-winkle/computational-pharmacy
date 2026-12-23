@@ -5,9 +5,9 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
-type Props = {documentId:string; page:number; rects:number[][]; width:number; height:number; precision?:string; focusKey:number};
+type Props = {documentId:string; page:number; rects:number[][]; width:number; height:number; precision?:string; focusKey:number; documentUrl?:string};
 
-export function PdfViewer({documentId,page,rects,width,height,precision,focusKey}:Props){
+export function PdfViewer({documentId,page,rects,width,height,precision,focusKey,documentUrl}:Props){
  const canvas=useRef<HTMLCanvasElement|null>(null);
  const container=useRef<HTMLDivElement|null>(null);const focused=useRef('');
  const [scale,setScale]=useState(1.25);
@@ -18,7 +18,7 @@ export function PdfViewer({documentId,page,rects,width,height,precision,focusKey
  useEffect(()=>{
   let cancelled=false;let renderTask:{cancel:()=>void}|null=null;
   setSize(null);setError('');
-  const task=pdfjs.getDocument({url:'/document/'+documentId,cMapUrl:'/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/pdfjs/standard_fonts/'});
+  const task=pdfjs.getDocument({url:documentUrl||'/document/'+documentId,cMapUrl:'/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/pdfjs/standard_fonts/'});
   void (async()=>{try{
    const doc=await task.promise;const pdfPage=await doc.getPage(page);
    const viewport=pdfPage.getViewport({scale});const element=canvas.current;
@@ -30,7 +30,7 @@ export function PdfViewer({documentId,page,rects,width,height,precision,focusKey
    if(!cancelled)setSize({key:renderKey,width:viewport.width,height:viewport.height});
   }catch(e){if(!cancelled)setError('无法打开本地 PDF 页面，请检查附件是否存在。')}})();
   return()=>{cancelled=true;renderTask?.cancel();void task.destroy()};
- },[documentId,page,scale]);
+ },[documentId,page,scale,documentUrl]);
  const rectsValid=width>0&&height>0&&rects.length>0&&rects.every(r=>r.length===4&&r.every(Number.isFinite)&&r[0]>=0&&r[1]>=0&&r[2]>r[0]&&r[3]>r[1]&&r[2]<=width&&r[3]<=height);
  const geometryMatches=!!currentSize&&Math.abs(currentSize.width/currentSize.height-width/height)<0.015;
  useEffect(()=>{const key=`${documentId}:${focusKey}`;if(currentSize&&rectsValid&&geometryMatches&&focused.current!==key){const mark=container.current?.querySelector('.mark');if(mark){mark.scrollIntoView({block:'center',inline:'nearest'});focused.current=key}}},[documentId,focusKey,currentSize,rectsValid,geometryMatches]);

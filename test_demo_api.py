@@ -53,7 +53,8 @@ class IsolatedDemoTests(unittest.TestCase):
         sock=socket.socket();sock.bind(('127.0.0.1',0));sock.listen(128)
         server=uvicorn.Server(uvicorn.Config(demo_api.app,log_level='error'))
         def fake_run(publish,save,load):
-            publish({'status':'completed','events':[{'stage':'pubmed','title':'检索指定文献','status':'completed','input':{'query':'26191003[pmid]'},'output':{'pmid':'26191003'}}]})
+            publish({'status':'completed','events':[{'stage':'pubmed','title':'检索指定文献','status':'completed','input':{'query':'26191003[pmid]'},'output':{'pmid':'26191003'}},
+                                                   {'stage':'prediction','title':'预测','status':'completed','output':{'target':None,'raw':[],'count':0,'model':'test','notice':'test'}}]})
         (Path(self.tmp.name)/'accepted.json').write_text(json.dumps({'status':'completed','events':[{'stage':'pubmed','title':'历史检索','status':'completed'}]}))
         with patch('demo_pipeline.run',side_effect=fake_run), patch('demo_api.verified_pdf',return_value=True):
             thread=threading.Thread(target=server.run,kwargs={'sockets':[sock]},daemon=True);thread.start()
@@ -69,6 +70,7 @@ class IsolatedDemoTests(unittest.TestCase):
                     self.assertNotIn('5-HT3A',page.get_by_label('预设问题').input_value())
                     page.get_by_role('button',name='开始分析').click()
                     page.get_by_text('检索指定文献').wait_for()
+                    page.get_by_text('本次模型结果未覆盖指定人源靶点',exact=False).wait_for()
                     page.get_by_role('button',name='历史回放').click()
                     page.get_by_text('历史检索').wait_for()
                     self.assertIn('不发起外部请求',page.locator('main').inner_text())
