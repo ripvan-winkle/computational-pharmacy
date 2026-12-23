@@ -1,6 +1,8 @@
 """Bounded public-source tools for an isolated visitor task."""
 import json
+import queue
 import re
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -73,6 +75,18 @@ def pdf_matches(raw,paper):
     finally:doc.close()
 
 
+def bounded_pdf(pmid,remaining):
+    result=queue.Queue(maxsize=1)
+    def fetch():
+        try:result.put((True,fetch_open_pdf(pmid,timeout=45)))
+        except Exception as exc:result.put((False,exc))
+    threading.Thread(target=fetch,daemon=True).start()
+    try:ok,value=result.get(timeout=remaining)
+    except queue.Empty as exc:raise TimeoutError('开放全文获取超时') from exc
+    if not ok:raise value
+    return value
+
+
 def run(plan,publish,save_pdf,clock=time.monotonic):
     tools=plan['tools'];events=[];result={'status':'running','events':events,'plan':plan,'candidates':[]}
     def step(stage,title,inputs,fn):
@@ -97,12 +111,13 @@ def run(plan,publish,save_pdf,clock=time.monotonic):
     if 'B' in tools and papers:
         start=clock()
         for item in result['candidates']:
-            remaining=30-(clock()-start)
+            remaining=60-(clock()-start)
             if remaining<=0:item['status']='not_attempted';continue
             try:
-                raw,version=fetch_open_pdf(item['paper']['pmid'],timeout=min(5,remaining/3))
+                raw,version=bounded_pdf(item['paper']['pmid'],remaining)
                 if not pdf_matches(raw,item['paper']):item['status']='identity_unconfirmed';continue
                 save_pdf(raw);item.update(status='available',pmc_version=version);chosen=item['paper'];break
+            except TimeoutError:item['status']='timed_out'
             except OpenAccessUnavailable as exc:item['status']=exc.reason
             except Exception:item['status']='transient'
         result['selected']=chosen

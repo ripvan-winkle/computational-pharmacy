@@ -183,10 +183,18 @@ def execute_reading(run_id,selected):
         report=analyze_document(raw,selected)
         event.update(status='completed',elapsed_ms=round((__import__('time').monotonic()-start)*1000),output={'findings_count':len(report['findings']),'scope':report['scope']})
         missing=any(e.get('status')=='failed' for e in events)
+        changes={'events':events,'report':report}
         if 'C' in current.get('plan',{}).get('tools',[]):
-            status='partial';message='精读与预测已分别完成，证据对照尚需核验。' if current.get('prediction') else '精读已完成，预测未完成。'
+            if current.get('prediction') and current.get('structure'):
+                from demo_evidence import compare
+                comparison=compare(report,current['structure'],current['prediction'])
+                events.append({'stage':'comparison','title':'证据对照','status':'completed','output':comparison,
+                               'source':'任务内已核验引文与预测结果'})
+                changes['comparison']=comparison
+                status='partial' if missing else 'completed';message='分析已完成；证据关联与结论仍需人工核对。'
+            else:status='partial';message='精读已完成，预测未完成。'
         else:status='partial' if missing else 'completed';message='精读完成；结论需人工核对。'
-        update(DATA,run_id,{'status':status,'message':message,'events':events,'report':report})
+        update(DATA,run_id,{**changes,'status':status,'message':message})
     except Exception:
         event.update(status='failed',error='精读失败或未获得可核对引文，请检查全文和模型服务。',elapsed_ms=round((__import__('time').monotonic()-start)*1000))
         update(DATA,run_id,{'status':'partial','message':'精读未完成，其他已完成步骤仍可查看。','events':events})

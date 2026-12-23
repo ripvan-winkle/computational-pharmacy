@@ -19,7 +19,7 @@ class FreeToolsTests(unittest.TestCase):
         with patch('demo_free.search',return_value=self.papers) as search,patch('demo_free.enrich',side_effect=lambda x:x),patch('demo_free.fetch_open_pdf',side_effect=OpenAccessUnavailable('missing')) as fetch:
             result=demo_free.run(plan,lambda x:None,lambda x:self.fail('must not save'))
         search.assert_called_once_with('1[pmid]');self.assertEqual(fetch.call_count,1)
-        self.assertEqual(fetch.call_args.args[0],'1');self.assertLessEqual(fetch.call_args.kwargs['timeout'],5)
+        self.assertEqual(fetch.call_args.args[0],'1');self.assertEqual(fetch.call_args.kwargs['timeout'],45)
         self.assertEqual(result['status'],'waiting_input');self.assertEqual(len(result['candidates']),1)
     def test_no_results_and_b_only_need_input(self):
         with patch('demo_free.search',return_value=[]):

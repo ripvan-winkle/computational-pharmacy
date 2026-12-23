@@ -155,6 +155,7 @@ class IsolatedDemoTests(unittest.TestCase):
             headers={'X-Run-Token':token,'X-Run-Version':str(state['version']),'X-Pmid':'123','Content-Type':'application/pdf'}
             self.assertEqual(client.post(url,content=b'%PDF-bad',headers=headers).status_code,400)
             self.assertEqual(client.post(url,content=pdf('Different paper'),headers=headers).status_code,400)
+            self.assertEqual(client.post(url,content=pdf(title+' PMID: 999'),headers=headers).status_code,400)
             self.assertEqual(client.post(url,content=pdf(title),headers={**headers,'X-Pmid':'456'}).status_code,400)
             report={'findings':[{'claim':'test','quote':'test','page':1}], 'scope':'test','coverage':{},'unreadable_pages':[],'ocr_failed_pages':[]}
             with patch('demo_free.analyze_document',return_value=report) as analyze, patch('demo_free.predict') as predict:
@@ -167,6 +168,25 @@ class IsolatedDemoTests(unittest.TestCase):
                 self.assertEqual(result['prediction']['raw'],[{'target':'preserved'}])
                 self.assertIn('report',result);analyze.assert_called_once();predict.assert_not_called()
                 self.assertEqual(client.post(url,content=pdf(title),headers=headers).status_code,409)
+
+    def test_independent_upload_does_not_claim_paper_identity(self):
+        import fitz
+        from demo_runs import update
+        doc=fitz.open();doc.new_page().insert_text((50,80),'Independent study sample');raw=doc.tobytes();doc.close()
+        with TestClient(demo_api.app) as client:
+            body={'mode':'free','prompt':'read my upload','request_id':str(uuid.uuid4())}
+            created=client.post('/demo/api/runs',json=body).json();run_id=body['request_id'];token=created['token']
+            state=update(Path(self.tmp.name),run_id,{'status':'waiting_input','plan':{'tools':['B'],'requires_document':True},'events':[]})
+            report={'findings':[{'claim':'test','quote':'test','page':1}],'identity_status':'independent','scope':'test'}
+            with patch('demo_free.analyze_document',return_value=report) as analyze:
+                response=client.post('/demo/api/runs/'+run_id+'/document',content=raw,headers={'X-Run-Token':token,'X-Run-Version':str(state['version'])})
+                self.assertEqual(response.status_code,200)
+                for _ in range(100):
+                    result=client.get('/demo/api/runs/'+run_id,headers={'X-Run-Token':token}).json()
+                    if result['status']=='completed':break
+                    time.sleep(.01)
+                self.assertEqual(result['report']['identity_status'],'independent')
+                self.assertIsNone(result['selected']);self.assertIsNone(analyze.call_args.args[1])
 
     @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS')=='1','Chromium disabled')
     def test_demo_browser_fixed_question_and_isolated_replay(self):
