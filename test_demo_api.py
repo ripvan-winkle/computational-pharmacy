@@ -82,6 +82,21 @@ class IsolatedDemoTests(unittest.TestCase):
             with patch('demo_runs.time.time',return_value=86402):
                 self.assertEqual(client.get('/demo/api/runs/'+created['run']['request_id'],headers={'X-Run-Token':created['token']}).status_code,404)
 
+    def test_cleanup_preserves_waiting_and_running_tasks(self):
+        from demo_runs import update
+        with TestClient(demo_api.app) as client, patch('demo_runs.time.time',return_value=1):
+            tasks=[client.post('/demo/api/runs',json={'mode':'free','prompt':'x','request_id':str(uuid.uuid4())}).json() for _ in range(3)]
+            update(Path(self.tmp.name),tasks[0]['run']['request_id'],{'status':'completed'})
+            update(Path(self.tmp.name),tasks[1]['run']['request_id'],{'status':'running'})
+            update(Path(self.tmp.name),tasks[2]['run']['request_id'],{'status':'waiting_input'})
+        from demo_runs import _clean_finished
+        with patch('demo_runs.time.time',return_value=86402):
+            _clean_finished(Path(self.tmp.name)/'runs')
+        folders=Path(self.tmp.name)/'runs'
+        self.assertFalse((folders/tasks[0]['run']['request_id']).exists())
+        self.assertTrue((folders/tasks[1]['run']['request_id']).exists())
+        self.assertTrue((folders/tasks[2]['run']['request_id']).exists())
+
     def test_concurrent_duplicate_creates_only_one_task_and_preserves_replay(self):
         root=Path(self.tmp.name)
         replay=root/'accepted.json';replay.write_text('{"status":"completed","events":[]}')
@@ -94,6 +109,36 @@ class IsolatedDemoTests(unittest.TestCase):
         self.assertEqual(results.count(409),7)
         self.assertEqual(hashlib.sha256(replay.read_bytes()).hexdigest(),before)
 
+    def test_create_response_loss_does_not_start_and_start_is_idempotent(self):
+        body={'mode':'free','prompt':'test','request_id':str(uuid.uuid4())}
+        called=threading.Event()
+        with patch('demo_api.run_visitor',side_effect=lambda *args:called.set()) as worker, TestClient(demo_api.app) as client:
+            created=client.post('/demo/api/runs',json=body).json()
+            self.assertFalse(called.is_set())
+            self.assertEqual(client.post('/demo/api/runs',json=body).status_code,409)
+            url='/demo/api/runs/'+body['request_id']+'/start'
+            self.assertEqual(client.post(url,json={}).status_code,404)
+            headers={'X-Run-Token':created['token']}
+            self.assertEqual(client.post(url,json={},headers=headers).status_code,200)
+            self.assertTrue(called.wait(2))
+            self.assertEqual(client.post(url,json={},headers=headers).status_code,200)
+            self.assertEqual(worker.call_count,1)
+
+    def test_task_document_requires_matching_credential_and_hash(self):
+        with TestClient(demo_api.app) as client:
+            body={'mode':'free','prompt':'test','request_id':str(uuid.uuid4())}
+            created=client.post('/demo/api/runs',json=body).json()
+            from demo_runs import update
+            folder=Path(self.tmp.name)/'runs'/body['request_id']
+            data=b'%PDF-fake';(folder/'document.pdf').write_bytes(data)
+            update(Path(self.tmp.name),body['request_id'],{'document_sha256':hashlib.sha256(data).hexdigest()})
+            url='/demo/api/runs/'+body['request_id']+'/document'
+            self.assertEqual(client.get(url).status_code,404)
+            self.assertEqual(client.get(url,headers={'X-Run-Token':'wrong'}).status_code,404)
+            self.assertEqual(client.get(url,headers={'X-Run-Token':created['token']}).content,data)
+            (folder/'document.pdf').write_bytes(b'%PDF-changed')
+            self.assertEqual(client.get(url,headers={'X-Run-Token':created['token']}).status_code,404)
+
     @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS')=='1','Chromium disabled')
     def test_demo_browser_fixed_question_and_isolated_replay(self):
         from playwright.sync_api import sync_playwright
@@ -103,7 +148,8 @@ class IsolatedDemoTests(unittest.TestCase):
             publish({'status':'completed','events':[{'stage':'pubmed','title':'检索指定文献','status':'completed','input':{'query':'26191003[pmid]'},'output':{'pmid':'26191003'}},
                                                    {'stage':'prediction','title':'预测','status':'completed','output':{'target':None,'raw':[],'count':0,'model':'test','notice':'test'}}]})
         (Path(self.tmp.name)/'accepted.json').write_text(json.dumps({'status':'completed','events':[{'stage':'pubmed','title':'历史检索','status':'completed'}]}))
-        with patch('demo_pipeline.run',side_effect=fake_run), patch('demo_api.verified_pdf',return_value=True):
+        plan={'status':'ready','tools':['A'],'query':'caffeine','drug':'','pmid':'','reason':'检索文献'}
+        with patch('demo_pipeline.run',side_effect=fake_run), patch('demo_api.verified_pdf',return_value=True), patch('demo_planner.plan',return_value=plan):
             thread=threading.Thread(target=server.run,kwargs={'sockets':[sock]},daemon=True);thread.start()
             try:
                 for _ in range(500):
@@ -112,15 +158,25 @@ class IsolatedDemoTests(unittest.TestCase):
                 with sync_playwright() as p:
                     browser=p.chromium.launch(headless=True);page=browser.new_page()
                     page.goto('http://127.0.0.1:%d/demo/'%sock.getsockname()[1])
+                    self.assertEqual(page.get_by_label('科研问题').input_value(),'')
                     self.assertTrue(page.get_by_role('button',name='开始分析').is_disabled())
                     page.get_by_role('button',name='昂丹司琼科研证据链示例').click()
-                    self.assertNotIn('5-HT3A',page.get_by_label('预设问题').input_value())
+                    self.assertNotIn('5-HT3A',page.get_by_label('科研问题').input_value())
+                    page.get_by_label('科研问题').fill('检索 caffeine 文献')
+                    page.get_by_role('button',name='开始分析').click()
+                    page.get_by_text('工具执行将在后续版本接入',exact=False).wait_for()
+                    self.assertIn('Agent 自主规划',page.locator('main').inner_text())
+                    page.reload()
+                    self.assertEqual(page.get_by_label('科研问题').input_value(),'')
+                    page.get_by_role('button',name='昂丹司琼科研证据链示例').click()
                     page.get_by_role('button',name='开始分析').click()
                     page.get_by_text('检索指定文献').wait_for()
                     page.get_by_text('本次模型结果未覆盖指定人源靶点',exact=False).wait_for()
                     page.get_by_role('button',name='历史回放').click()
                     page.get_by_text('历史检索').wait_for()
                     self.assertIn('不发起外部请求',page.locator('main').inner_text())
+                    page.get_by_role('button',name='退出回放').click()
+                    self.assertEqual(page.get_by_label('科研问题').input_value(),'')
                     browser.close()
             finally:
                 server.should_exit=True;thread.join(5);sock.close()

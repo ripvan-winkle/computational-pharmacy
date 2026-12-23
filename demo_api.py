@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+import secrets
 import tempfile
 import threading
 from fastapi import FastAPI, Request
@@ -33,6 +34,22 @@ def read_record(name):
         data=json.loads((DATA/name).read_bytes())
         return data if isinstance(data,dict) else None
     except (OSError,ValueError):return None
+
+
+@app.on_event('startup')
+def recover_visitor_runs():
+    from demo_runs import update, _valid_id, _read
+    folder=DATA/'runs'
+    if not folder.is_dir():return
+    with (DATA/'execution.lock').open('a+') as lock:
+        try:fcntl.flock(lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:return
+        for entry in folder.iterdir():
+            if entry.is_symlink() or not entry.is_dir() or not _valid_id(entry.name):continue
+            state=_read(entry/'state.json')
+            if state and state.get('status') in ('queued','planning','running'):
+                update(DATA,entry.name,{'status':'failed','message':'服务重启，执行已中断，请新建任务。'})
+        fcntl.flock(lock.fileno(),fcntl.LOCK_UN)
 
 
 @app.get('/demo/')
@@ -89,6 +106,50 @@ async def start(request:Request):
     return {'status':'running'}
 
 
+def run_visitor(run_id,mode,prompt):
+    from demo_runs import update
+    DATA.mkdir(parents=True,exist_ok=True)
+    lock=(DATA/'execution.lock').open('a+')
+    try:
+        fcntl.flock(lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close();update(DATA,run_id,{'status':'failed','message':'当前已有任务执行，请稍后新建任务。'});return
+    try:
+        if mode=='free':
+            from demo_planner import plan
+            update(DATA,run_id,{'status':'planning','message':'正在解析问题。'})
+            result=plan(prompt)
+            if result['status']!='ready':
+                update(DATA,run_id,{'status':result['status'],'message':result.get('reason','请补充信息。'),'plan':result})
+            else:
+                update(DATA,run_id,{'status':'partial','message':'规划已完成，工具执行将在后续版本接入。','plan':result})
+        else:
+            from demo_pipeline import run
+            folder=DATA/'runs'/run_id
+            def publish(value):
+                allowed={k:v for k,v in value.items() if k not in ('request_id','mode','prompt','created_at','version','token_hash','fingerprint')}
+                update(DATA,run_id,allowed)
+            def save_pdf(raw):
+                path=folder/'document.pdf'
+                fd,tmp=tempfile.mkstemp(prefix='.pdf-',dir=folder)
+                try:
+                    with os.fdopen(fd,'wb') as out:out.write(raw);out.flush();os.fsync(out.fileno())
+                    os.replace(tmp,path)
+                finally:
+                    if os.path.exists(tmp):os.unlink(tmp)
+                update(DATA,run_id,{'document_sha256':hashlib.sha256(raw).hexdigest()})
+            def load_pdf():
+                for path in (folder/'document.pdf',DATA/'source.pdf'):
+                    try:return path.read_bytes()
+                    except OSError:continue
+                return None
+            run(publish,save_pdf,load_pdf)
+    except Exception:
+        update(DATA,run_id,{'status':'failed','message':'执行未完成，请查看失败步骤。'})
+    finally:
+        fcntl.flock(lock.fileno(),fcntl.LOCK_UN);lock.close()
+
+
 @app.post('/demo/api/runs')
 async def create_visitor_run(request:Request):
     from demo_runs import create
@@ -105,12 +166,38 @@ async def create_visitor_run(request:Request):
     except (ValueError,UnicodeError,json.JSONDecodeError):return JSONResponse({'error':'请求格式无效'},status_code=400)
 
 
+@app.post('/demo/api/runs/{run_id}/start')
+async def start_visitor_run(run_id:str,request:Request):
+    from demo_runs import claim
+    raw=b''
+    async for chunk in request.stream():
+        raw+=chunk
+        if len(raw)>32:return JSONResponse({'error':'请求过长'},status_code=413)
+    if raw.strip() not in (b'',b'{}'):return JSONResponse({'error':'请求格式无效'},status_code=400)
+    state,started=claim(DATA,run_id,request.headers.get('X-Run-Token'))
+    if not state:return JSONResponse({'error':'任务不存在或不可访问'},status_code=404,headers={'Cache-Control':'no-store'})
+    if started:threading.Thread(target=run_visitor,args=(run_id,state['mode'],state['prompt']),daemon=True).start()
+    return JSONResponse(state,headers={'Cache-Control':'no-store'})
+
+
 @app.get('/demo/api/runs/{run_id}')
 def visitor_run(run_id:str,request:Request):
     from demo_runs import get,public
     state=get(DATA,run_id,request.headers.get('X-Run-Token'))
     if not state:return JSONResponse({'error':'任务不存在或不可访问'},status_code=404,headers={'Cache-Control':'no-store'})
     return JSONResponse(public(state),headers={'Cache-Control':'no-store'})
+
+
+@app.get('/demo/api/runs/{run_id}/document')
+def visitor_document(run_id:str,request:Request):
+    from demo_runs import get
+    state=get(DATA,run_id,request.headers.get('X-Run-Token'))
+    if not state or not state.get('document_sha256'):
+        return JSONResponse({'error':'原文不存在或不可访问'},status_code=404,headers={'Cache-Control':'no-store'})
+    path=DATA/'runs'/run_id/'document.pdf'
+    try:valid=secrets.compare_digest(hashlib.sha256(path.read_bytes()).hexdigest(),state['document_sha256'])
+    except (OSError,TypeError):valid=False
+    return FileResponse(path,media_type='application/pdf',headers={'Cache-Control':'no-store'}) if valid else JSONResponse({'error':'原文不存在或不可访问'},status_code=404,headers={'Cache-Control':'no-store'})
 
 
 @app.get('/demo/api/replay')

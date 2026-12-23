@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import tempfile
 import time
 import uuid
@@ -44,6 +45,17 @@ def public(state):
     return {key:value for key,value in state.items() if key not in ('token_hash','fingerprint')}
 
 
+def _clean_finished(base:Path):
+    now=time.time()
+    for folder in base.iterdir():
+        if folder.is_symlink() or not folder.is_dir() or not _valid_id(folder.name):continue
+        state=_read(folder/'state.json')
+        if not state or state.get('status') not in ('not_started','completed','failed','cancelled'):continue
+        created=state.get('created_at')
+        if isinstance(created,(int,float)) and now-created>MAX_AGE:
+            shutil.rmtree(folder)
+
+
 def create(root:Path, payload, token=None):
     if not isinstance(payload,dict) or set(payload)-{'request_id','mode','prompt'}:raise ValueError('请求格式无效')
     request_id=payload.get('request_id');mode=payload.get('mode');prompt=payload.get('prompt','')
@@ -56,6 +68,7 @@ def create(root:Path, payload, token=None):
     base=root/'runs';base.mkdir(mode=0o700,parents=True,exist_ok=True)
     with (base/'.create.lock').open('a+') as lock:
         fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+        _clean_finished(base)
         folder=base/request_id
         if folder.exists():
             state=_read(folder/'state.json')
@@ -78,3 +91,30 @@ def get(root:Path,run_id,token):
     created=state.get('created_at')
     if not isinstance(created,(int,float)) or time.time()-created>MAX_AGE:return None
     return state
+
+
+def update(root:Path,run_id,changes):
+    if not _valid_id(run_id) or not isinstance(changes,dict) or set(changes)&{'token_hash','fingerprint','request_id','mode','prompt','created_at'}:
+        raise ValueError('invalid update')
+    folder=root/'runs'/run_id
+    with (folder/'state.lock').open('a+') as lock:
+        fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+        state=_read(folder/'state.json')
+        if not state:raise ValueError('missing task')
+        state.update(changes);state['version']=state.get('version',0)+1
+        _write(folder/'state.json',state)
+        return public(state)
+
+
+def claim(root:Path,run_id,token):
+    state=get(root,run_id,token)
+    if not state:return None,False
+    folder=root/'runs'/run_id
+    with (folder/'state.lock').open('a+') as lock:
+        fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+        state=_read(folder/'state.json')
+        if not _authenticated(state,token):return None,False
+        if state.get('status')!='not_started':return public(state),False
+        state.update(status='queued',message='任务已接收。',version=state.get('version',0)+1)
+        _write(folder/'state.json',state)
+        return public(state),True

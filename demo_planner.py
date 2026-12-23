@@ -1,0 +1,52 @@
+"""Bounded model planner: never accepts model-provided URLs, paths or arbitrary tools."""
+import json
+import os
+import re
+import urllib.parse
+import urllib.request
+
+VALID={('A',),('B',),('C',),('A','B'),('A','C'),('B','C'),('A','B','C')}
+
+
+def propose(question):
+    key=os.getenv('NB_API_KEY') or os.getenv('OPENAI_API_KEY')
+    if not key:raise RuntimeError('模型未配置')
+    base=os.getenv('NB_API_BASE','https://api.openai.com/v1').rstrip('/')
+    model=os.getenv('NB_MODEL','gpt-4o-mini')
+    system=('你是科研任务规划器。A=PubMed文献检索，B=指定论文精读，C=小分子靶点预测。'
+            '只返回JSON：{"tools":["A","B"],"query":"检索词","drug":"问题原文中的一种化合物或空字符串",'
+            '"pmid":"问题原文中的PMID或空字符串","reason":"简短理由","clarification":"需要补充的问题或空字符串"}。'
+            '只选择实际需要的工具；与科研任务无关、药名不清或需要多药对比时要求澄清。不得生成URL、文件名或工具参数路径。')
+    payload={'model':model,'messages':[{'role':'system','content':system},{'role':'user','content':question}],'temperature':0}
+    if model.lower().startswith('qwen3') and (urllib.parse.urlsplit(base).hostname or '').endswith('.aliyuncs.com'):payload['enable_thinking']=False
+    req=urllib.request.Request(base+'/chat/completions',json.dumps(payload,ensure_ascii=False).encode(),{'Content-Type':'application/json','Authorization':'Bearer '+key})
+    with urllib.request.urlopen(req,timeout=45) as response:raw=response.read(1024*1024+1)
+    if len(raw)>1024*1024:raise ValueError('响应过长')
+    content=json.loads(raw)['choices'][0]['message']['content'].strip()
+    if content.startswith('```'):content=content.split('\n',1)[1].rsplit('```',1)[0]
+    return json.loads(content)
+
+
+def plan(question,proposer=propose):
+    if not isinstance(question,str) or not question.strip() or len(question)>2000:return {'status':'needs_input','reason':'请输入不超过 2000 字的科研问题。'}
+    try:out=proposer(question.strip())
+    except Exception:return {'status':'failed','reason':'无法解析问题，请检查模型服务后重试。'}
+    if not isinstance(out,dict) or set(out)-{'tools','query','drug','pmid','reason','clarification'}:
+        return {'status':'needs_input','reason':'规划结果无效，请明确任务。'}
+    clarification=out.get('clarification','')
+    if not isinstance(clarification,str) or len(clarification)>200:return {'status':'needs_input','reason':'规划结果无效，请明确任务。'}
+    if clarification.strip():return {'status':'needs_input','reason':clarification.strip()}
+    tools=out.get('tools');query=out.get('query','');drug=out.get('drug','');pmid=out.get('pmid','');reason=out.get('reason','')
+    if not isinstance(tools,list) or not all(isinstance(x,str) for x in tools) or tuple(tools) not in VALID:
+        return {'status':'needs_input','reason':'无法确认工具组合，请明确检索、精读或预测需求。'}
+    if not all(isinstance(x,str) and len(x)<=200 for x in (query,drug,pmid,reason)):
+        return {'status':'needs_input','reason':'规划参数无效，请重新描述。'}
+    query=query.strip();drug=drug.strip();pmid=pmid.strip();reason=reason.strip()
+    if any(re.search(r'https?://|[\x00-\x1f]|file:|\.{2}/',x,re.I) for x in (query,drug,pmid,reason)):
+        return {'status':'needs_input','reason':'规划参数无效，请重新描述。'}
+    if 'A' in tools and not query:return {'status':'needs_input','reason':'请明确检索主题。'}
+    if 'C' in tools and (not drug or drug.casefold() not in question.casefold()):return {'status':'needs_input','reason':'请明确一种小分子药物名称。'}
+    if pmid and (not pmid.isascii() or not pmid.isdigit() or not re.search(r'(?<!\d)'+re.escape(pmid)+r'(?!\d)',question)):
+        return {'status':'needs_input','reason':'请明确要精读的 PMID。'}
+    if 'B' in tools and 'A' not in tools and not pmid:return {'status':'needs_input','reason':'请提供要精读的 PMID 或先检索论文。'}
+    return {'status':'ready','tools':tools,'query':query,'drug':drug,'pmid':pmid,'reason':reason}
