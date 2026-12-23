@@ -67,8 +67,12 @@ def status():
                 fcntl.flock(check.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:pass
             else:
-                record.update(status='failed',message='服务重启，执行已中断；可重新开始或查看历史回放。')
-                atomic_write(DATA/'live.json',json.dumps(record,ensure_ascii=False).encode())
+                # A worker can publish completion between the first read and
+                # acquiring the lock. Re-read before marking it interrupted.
+                record=read_record('live.json') or record
+                if record.get('status')=='running':
+                    record.update(status='failed',message='服务重启，执行已中断；可重新开始或查看历史回放。')
+                    atomic_write(DATA/'live.json',json.dumps(record,ensure_ascii=False).encode())
                 fcntl.flock(check.fileno(),fcntl.LOCK_UN)
     return record if record else {'status':'idle','message':'选择开始分析后运行固定案例。'}
 
@@ -116,11 +120,64 @@ def run_visitor(run_id,mode,prompt):
     except BlockingIOError:
         lock.close();update(DATA,run_id,{'status':'failed','message':'当前已有任务执行，请稍后新建任务。'});return
     try:
-        if mode=='free':
+        if mode=='image':
+            from demo_images import process
+            from demo_runs import _read
+            state=_read(DATA/'runs'/run_id/'state.json')
+            def publish_image(value):
+                if prompt and value.get('status') in ('completed','failed') and (value.get('image_report') or any(e.get('stage')=='image_analysis' for e in value.get('events',[]))):
+                    value={**value,'status':'running','message':'截图识别结束，正在判断其他请求。'}
+                update(DATA,run_id,value)
+            process(DATA/'runs'/run_id,state,publish_image)
+            state=_read(DATA/'runs'/run_id/'state.json') or {}
+            # OCR failure must never trigger model or research calls.
+            if prompt and state.get('image_report'):
+                from demo_planner import plan
+                update(DATA,run_id,{'status':'planning','message':'正在判断是否需要额外科研工具。'})
+                route=plan(prompt)
+                original_events=state.get('events',[])
+                image_failed=not any(e.get('stage')=='image_analysis' and e.get('status')=='completed' for e in original_events)
+                if route.get('status')=='general':
+                    update(DATA,run_id,{'status':'partial' if image_failed else 'completed',
+                        'message':'截图分析未完成。' if image_failed else '截图分析完成；未调用科研工具，结果需人工核对。'})
+                elif route.get('status')!='ready':
+                    update(DATA,run_id,{'status':'partial','plan':route,
+                        'message':'截图已识别；其他请求未执行：'+route.get('reason','请明确需求。')})
+                else:
+                    stages=[stage for stage in route['tools'] if stage in ('A','C')]
+                    missing_fulltext='B' in route['tools']
+                    if stages:
+                        from demo_free import run as run_free
+                        restricted={**route,'tools':stages,'requires_document':False}
+                        def publish_image_tools(value):
+                            merged={**value,'events':original_events+value.get('events',[]),'plan':route}
+                            if value.get('status')!='running' and (image_failed or missing_fulltext):
+                                merged.update(status='partial',message='截图分析或全文精读未完成；已执行步骤可查看。截图未绑定检索论文。')
+                            elif value.get('status')!='running':
+                                merged['message']=value.get('message','')+' 截图未绑定检索论文，预测和截图关系需人工核对。'
+                            update(DATA,run_id,merged)
+                        run_free(restricted,publish_image_tools,lambda _:None)
+                    else:
+                        update(DATA,run_id,{'status':'partial' if missing_fulltext or image_failed else 'completed','plan':route,
+                            'message':'截图已识别；完整论文精读需另行提供 PDF，截图不能代表全文。' if missing_fulltext else '截图分析完成。'})
+        elif mode=='free':
             from demo_planner import plan
             update(DATA,run_id,{'status':'planning','message':'正在解析问题。'})
             result=plan(prompt)
-            if result['status']!='ready':
+            if result['status']=='general':
+                import time
+                from demo_general import answer
+                event={'stage':'general','title':'通用模型回答','status':'running','source':'已配置模型，未调用科研工具'}
+                update(DATA,run_id,{'status':'running','message':'正在生成通用回答。','events':[event]})
+                start=time.monotonic()
+                try:
+                    value=answer(prompt)
+                    event.update(status='completed',elapsed_ms=round((time.monotonic()-start)*1000))
+                    update(DATA,run_id,{'status':'completed','message':'通用回答，未调用科研工具；内容需自行核实。','general_answer':value,'events':[event]})
+                except Exception:
+                    event.update(status='failed',error='通用模型暂不可用，请稍后重试。')
+                    update(DATA,run_id,{'status':'failed','message':'通用回答未完成。','events':[event]})
+            elif result['status']!='ready':
                 update(DATA,run_id,{'status':result['status'],'message':result.get('reason','请补充信息。'),'plan':result})
             else:
                 from demo_free import run as run_free
@@ -260,10 +317,43 @@ async def start_visitor_run(run_id:str,request:Request):
         raw+=chunk
         if len(raw)>32:return JSONResponse({'error':'请求过长'},status_code=413)
     if raw.strip() not in (b'',b'{}'):return JSONResponse({'error':'请求格式无效'},status_code=400)
-    state,started=claim(DATA,run_id,request.headers.get('X-Run-Token'))
+    try:state,started=claim(DATA,run_id,request.headers.get('X-Run-Token'))
+    except ValueError:return JSONResponse({'error':'请先上传图片'},status_code=400)
     if not state:return JSONResponse({'error':'任务不存在或不可访问'},status_code=404,headers={'Cache-Control':'no-store'})
     if started:threading.Thread(target=run_visitor,args=(run_id,state['mode'],state['prompt']),daemon=True).start()
     return JSONResponse(state,headers={'Cache-Control':'no-store'})
+
+
+@app.post('/demo/api/runs/{run_id}/images')
+async def upload_visitor_image(run_id:str,request:Request):
+    from demo_runs import get,attach_image
+    from demo_images import validate_image
+    token=request.headers.get('X-Run-Token')
+    if not get(DATA,run_id,token):return JSONResponse({'error':'任务不存在或不可访问'},status_code=404)
+    raw=b''
+    async for chunk in request.stream():
+        raw+=chunk
+        if len(raw)>8*1024*1024:return JSONResponse({'error':'单张图片不能超过 8 MB'},status_code=413)
+    try:
+        mime=validate_image(raw)
+        version=int(request.headers.get('X-Run-Version',''))
+        state=attach_image(DATA,run_id,token,version,raw,mime)
+        if not state:return JSONResponse({'error':'任务不存在或不可访问'},status_code=404)
+        return JSONResponse(state,headers={'Cache-Control':'no-store'})
+    except FileExistsError:return JSONResponse({'error':'任务已变更，请重试'},status_code=409)
+    except (ValueError,TypeError):return JSONResponse({'error':'图片格式无效、尺寸过大或任务不接受上传'},status_code=400)
+
+
+@app.get('/demo/api/runs/{run_id}/images/{index}')
+def visitor_image(run_id:str,index:int,request:Request):
+    from demo_runs import get
+    state=get(DATA,run_id,request.headers.get('X-Run-Token'))
+    images=state.get('images',[]) if state else []
+    if index<0 or index>=len(images):return JSONResponse({'error':'图片不存在或不可访问'},status_code=404)
+    path=DATA/'runs'/run_id/f'image-{index}'
+    try:valid=secrets.compare_digest(hashlib.sha256(path.read_bytes()).hexdigest(),images[index]['sha256'])
+    except (OSError,TypeError):valid=False
+    return FileResponse(path,media_type=images[index]['mime'],headers={'Cache-Control':'no-store'}) if valid else JSONResponse({'error':'图片不存在或不可访问'},status_code=404)
 
 
 @app.get('/demo/api/runs/{run_id}')

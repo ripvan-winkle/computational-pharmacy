@@ -59,7 +59,7 @@ def _clean_finished(base:Path):
 def create(root:Path, payload, token=None):
     if not isinstance(payload,dict) or set(payload)-{'request_id','mode','prompt'}:raise ValueError('请求格式无效')
     request_id=payload.get('request_id');mode=payload.get('mode');prompt=payload.get('prompt','')
-    if not _valid_id(request_id) or mode not in ('fixed','free') or not isinstance(prompt,str) or len(prompt)>2000:
+    if not _valid_id(request_id) or mode not in ('fixed','free','image') or not isinstance(prompt,str) or len(prompt)>2000:
         raise ValueError('任务编号或输入无效')
     if mode=='free' and not prompt.strip():raise ValueError('请输入问题')
     if mode=='fixed' and prompt:raise ValueError('固定模式不接受自定义问题')
@@ -115,9 +115,35 @@ def claim(root:Path,run_id,token):
         state=_read(folder/'state.json')
         if not _authenticated(state,token):return None,False
         if state.get('status')!='not_started':return public(state),False
+        if state.get('mode')=='image' and not state.get('images'):
+            raise ValueError('请先上传图片')
         state.update(status='queued',message='任务已接收。',version=state.get('version',0)+1)
         _write(folder/'state.json',state)
         return public(state),True
+
+
+def attach_image(root,run_id,token,version,raw,mime):
+    if not get(root,run_id,token):return None
+    folder=root/'runs'/run_id
+    with (folder/'state.lock').open('a+') as lock:
+        fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+        state=_read(folder/'state.json')
+        if not _authenticated(state,token):return None
+        if type(version) is not int or version!=state.get('version'):raise FileExistsError('任务已变更')
+        images=state.get('images',[])
+        if state.get('mode')!='image' or state.get('status')!='not_started' or len(images)>=5:raise ValueError('当前任务不接受更多图片')
+        if sum(x['size'] for x in images)+len(raw)>20*1024*1024:raise ValueError('图片总大小超过限制')
+        index=len(images)
+        fd,tmp=tempfile.mkstemp(prefix='.image-',dir=folder)
+        try:
+            with os.fdopen(fd,'wb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
+            os.replace(tmp,folder/f'image-{index}')
+        finally:
+            if os.path.exists(tmp):os.unlink(tmp)
+        images.append({'index':index,'mime':mime,'size':len(raw),'sha256':hashlib.sha256(raw).hexdigest()})
+        state.update(images=images,version=state['version']+1)
+        _write(folder/'state.json',state)
+        return public(state)
 
 
 def attach(root:Path,run_id,token,version,raw,paper):

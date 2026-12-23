@@ -15,9 +15,10 @@ def propose(question):
     model=os.getenv('NB_MODEL','gpt-4o-mini')
     system=('你是科研任务规划器。A=PubMed文献检索，B=论文全文精读，C=小分子靶点预测。'
             '用户明确要求检索并精读时必须选择 A 和 B；先检索并选择论文，不要求事先提供 PMID。'
-            '只返回JSON：{"tools":["A","B"],"query":"检索词","drug":"问题原文中的一种化合物或空字符串",'
+            '普通非科研工具问题返回 {"kind":"general"}，不要选择工具；科研任务仍使用工具。'
+            '科研任务只返回JSON：{"tools":["A","B"],"query":"检索词","drug":"问题原文中的一种化合物或空字符串",'
             '"pmid":"问题原文中的PMID或空字符串","reason":"简短理由","clarification":"需要补充的问题或空字符串"}。'
-            '只选择实际需要的工具；与科研任务无关、药名不清或需要多药对比时要求澄清。不得生成URL、文件名或工具参数路径。')
+            '只选择实际需要的工具；药名不清或需要多药对比时要求澄清。不得生成URL、文件名或工具参数路径。')
     payload={'model':model,'messages':[{'role':'system','content':system},{'role':'user','content':question}],'temperature':0}
     if model.lower().startswith('qwen3') and (urllib.parse.urlsplit(base).hostname or '').endswith('.aliyuncs.com'):payload['enable_thinking']=False
     req=urllib.request.Request(base+'/chat/completions',json.dumps(payload,ensure_ascii=False).encode(),{'Content-Type':'application/json','Authorization':'Bearer '+key})
@@ -32,6 +33,10 @@ def plan(question,proposer=propose):
     if not isinstance(question,str) or not question.strip() or len(question)>2000:return {'status':'needs_input','reason':'请输入不超过 2000 字的科研问题。'}
     try:out=proposer(question.strip())
     except Exception:return {'status':'failed','reason':'无法解析问题，请检查模型服务后重试。'}
+    if out=={'kind':'general'}:
+        if re.search(r'精读|细读|阅读全文|全文分析|检索|查找.{0,12}(?:文献|论文)|靶点预测|pubmed|pmid|target\s+prediction|search.{0,20}(?:papers?|literature)|read.{0,20}full\s+text',question,re.I):
+            return {'status':'needs_input','reason':'无法确认科研任务路径，请明确检索、精读或靶点预测需求。'}
+        return {'status':'general','reason':'普通问答，不调用科研工具。'}
     if not isinstance(out,dict) or set(out)-{'tools','query','drug','pmid','reason','clarification'}:
         return {'status':'needs_input','reason':'规划结果无效，请明确任务。'}
     clarification=out.get('clarification','')
