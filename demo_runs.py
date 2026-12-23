@@ -118,3 +118,25 @@ def claim(root:Path,run_id,token):
         state.update(status='queued',message='任务已接收。',version=state.get('version',0)+1)
         _write(folder/'state.json',state)
         return public(state),True
+
+
+def attach(root:Path,run_id,token,version,raw,paper):
+    if not get(root,run_id,token):return None
+    folder=root/'runs'/run_id
+    with (folder/'state.lock').open('a+') as lock:
+        fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+        state=_read(folder/'state.json')
+        if not _authenticated(state,token):return None
+        if type(version) is not int or state.get('version')!=version:raise FileExistsError('任务已变更，请重新选择论文')
+        if state.get('mode')!='free' or state.get('status')!='waiting_input' or 'B' not in state.get('plan',{}).get('tools',[]):
+            raise ValueError('当前任务不接受上传')
+        fd,tmp=tempfile.mkstemp(prefix='.pdf-',dir=folder)
+        try:
+            with os.fdopen(fd,'wb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
+            os.replace(tmp,folder/'document.pdf')
+        finally:
+            if os.path.exists(tmp):os.unlink(tmp)
+        state.update(status='queued',selected=paper,document_sha256=hashlib.sha256(raw).hexdigest(),
+                     message='已接收全文，正在准备精读。',version=state['version']+1)
+        _write(folder/'state.json',state)
+        return public(state)

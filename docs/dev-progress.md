@@ -320,3 +320,9 @@
 - 自由任务接入 PubMed 检索、PMID 去重、可核对 DOI/PMCID、候选排序和 PMC 开放 PDF 尝试；指定 PMID 只查指定文献。若无可用全文，保留候选并进入等待；B 精读及上传尚未接入，不宣称完整分析。
 - C 独立使用 PubChem 确认单一 CID 与 SMILES，再仅以 SMILES 调用 ChEMBL；保存完整结果及人源子集，保留三列原始分类。结构歧义或服务失败保留其他步骤的结果。
 - 临时目录 `NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -q test_demo_api test_demo_planner test_demo_free test_demo_pipeline` 18/18 通过，覆盖首篇失败次篇成功、指定 PMID 不换文、B 无 PMID 待上传、来源不符及预测请求体。真实 PubChem/ChEMBL 咖啡因 CID 2519 返回 339 条、人源 255 条，脱敏原始记录 `/private/tmp/v11-caffeine-prediction.json`；真实规划器及完整访客浏览器链未验。
+
+## V1.1 D05：PDF 上传与精读候选
+
+- 自动获取全文后走身份核对和现有引文数字校验；无法自动获取时允许本任务选文上传。上传校验任务凭证、版本、PMID、题名及可得 DOI，拒绝损坏、加密、超限或身份不明；精读失败不生成报告。B 无选文时可独立上传，但明确标识未绑定检索论文。
+- 续读不重调 C，保留已完成预测；PDF.js 按任务凭证读取且验证文件哈希。限制为前 100 块及单块截断，界面提示覆盖范围。
+- 同步支持显式 PubChem CID，并区分无开放 PDF、暂时故障、身份待核对和未尝试。临时库 `NB_BROWSER_TESTS=1 .venv/bin/python -B -m unittest -q test_demo_api test_demo_planner test_demo_free test_demo_pipeline test_open_access` 24/24 通过，含上传、错文、旧版本、预测复用和浏览器受保护 PDF。真实 PMC11985402.1 + 云模型函数级运行：身份匹配、3 条引文、100/396 块、1 块截断；真实完整访客上传链尚未独立验收，D06 对照尚未接入。

@@ -40,9 +40,14 @@ def resolve_compound(name):
     if not isinstance(name,str) or not name.strip() or len(name)>200:raise ValueError('请明确一种小分子名称')
     prefix='https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/'
     encoded=urllib.parse.quote(name.strip(),safe='')
-    ids=public_json(prefix+'name/'+encoded+'/cids/JSON')['IdentifierList']['CID']
-    if not isinstance(ids,list) or len(ids)!=1 or type(ids[0]) is not int:raise ValueError('药物名称对应多个化合物，请明确名称或 CID')
-    cid=ids[0]
+    cid_match=re.fullmatch(r'(?:CID\s*[:：]?\s*)?(\d{1,12})',name.strip(),re.I)
+    if cid_match:
+        cid=int(cid_match.group(1))
+        if cid<=0:raise ValueError('请明确一种小分子名称')
+    else:
+        ids=public_json(prefix+'name/'+encoded+'/cids/JSON')['IdentifierList']['CID']
+        if not isinstance(ids,list) or len(ids)!=1 or type(ids[0]) is not int:raise ValueError('药物名称对应多个化合物，请明确名称或 CID')
+        cid=ids[0]
     props=public_json(prefix+'cid/'+str(cid)+'/property/CanonicalSMILES,IsomericSMILES,IUPACName/JSON')['PropertyTable']['Properties']
     if len(props)!=1 or props[0].get('CID')!=cid or not props[0].get('SMILES'):raise ValueError('无法确认化合物结构')
     return {'input_name':name,'cid':cid,'smiles':props[0]['SMILES'],'name':props[0].get('IUPACName',''),
@@ -98,8 +103,8 @@ def run(plan,publish,save_pdf,clock=time.monotonic):
                 raw,version=fetch_open_pdf(item['paper']['pmid'],timeout=min(5,remaining/3))
                 if not pdf_matches(raw,item['paper']):item['status']='identity_unconfirmed';continue
                 save_pdf(raw);item.update(status='available',pmc_version=version);chosen=item['paper'];break
-            except OpenAccessUnavailable:item['status']='unavailable'
-            except Exception:item['status']='unavailable'
+            except OpenAccessUnavailable as exc:item['status']=exc.reason
+            except Exception:item['status']='transient'
         result['selected']=chosen
         publish(result)
     if 'C' in tools:
@@ -116,3 +121,35 @@ def run(plan,publish,save_pdf,clock=time.monotonic):
     else:result['status']='completed';result['message']='检索无结果，请调整检索词。' if 'A' in tools and not papers else '所请求的步骤已完成。'
     publish(result)
     return result
+
+
+def validate_uploaded_pdf(raw,paper):
+    if not raw.startswith(b'%PDF-') or len(raw)>20*1024*1024:raise ValueError('请选择 20 MB 以内的有效 PDF')
+    try:
+        doc=fitz.open(stream=raw,filetype='pdf')
+        try:
+            if doc.needs_pass:raise ValueError('PDF 已加密，请先解锁')
+            if not 1<=len(doc)<=100:raise ValueError('PDF 页数超过 100 页')
+            if paper:
+                text=doc[0].get_text()
+                pmids=re.findall(r'\bPMID\s*[:：]\s*(\d{1,12})\b',text,re.I)
+                if pmids and paper['pmid'] not in pmids:raise ValueError('PDF 的 PMID 与所选论文不一致')
+                dois=re.findall(r'\bdoi\s*[:：]\s*(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)',text,re.I)
+                if paper.get('doi') and dois and paper['doi'].lower().rstrip('.') not in [v.lower().rstrip('.') for v in dois]:raise ValueError('PDF 的 DOI 与所选论文不一致')
+                if not pdf_matches(raw,paper):raise ValueError('无法确认 PDF 与所选论文一致，请核对后重新上传')
+        finally:doc.close()
+    except ValueError:raise
+    except Exception as exc:raise ValueError('PDF 损坏或无法解析') from exc
+
+
+def analyze_document(raw,selected):
+    from app import extract_pages, analyze_pages
+    pages=extract_pages(raw)
+    findings,truncated=analyze_pages(pages)
+    blocks=[block for page in pages for block in page['blocks']]
+    return {'findings':findings,'selected':selected,'identity_status':'matched' if selected else 'independent',
+            'coverage':{'sent_blocks':min(len(blocks),100),'total_blocks':len(blocks),
+                        'clipped_blocks':sum(len(b['text'])>2000 for b in blocks[:100])},
+            'unreadable_pages':[p['page'] for p in pages if not p['blocks']],
+            'ocr_failed_pages':[p['page'] for p in pages if p.get('ocr_failed')],
+            'truncated':truncated,'scope':'最多分析前100个提取文本块；引文匹配不等于结论可靠。'}

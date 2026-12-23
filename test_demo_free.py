@@ -9,10 +9,10 @@ class FreeToolsTests(unittest.TestCase):
                      {'pmid':'2','title':'gefitinib B','abstract':'','url':'https://pubmed.ncbi.nlm.nih.gov/2/'}]
     def test_first_unavailable_then_second_pdf(self):
         plan={'tools':['A','B'],'query':'gefitinib','drug':'gefitinib','pmid':''}
-        with patch('demo_free.search',return_value=self.papers),patch('demo_free.enrich',side_effect=lambda x:x),patch('demo_free.fetch_open_pdf',side_effect=[OpenAccessUnavailable('missing'),(b'pdf','PMC2.1')]),patch('demo_free.pdf_matches',return_value=True):
+        with patch('demo_free.search',return_value=self.papers),patch('demo_free.enrich',side_effect=lambda x:x),patch('demo_free.fetch_open_pdf',side_effect=[OpenAccessUnavailable('missing','not_available'),(b'pdf','PMC2.1')]),patch('demo_free.pdf_matches',return_value=True):
             saved=[];result=demo_free.run(plan,lambda x:None,saved.append)
         self.assertEqual(result['selected']['pmid'],'2')
-        self.assertEqual([x['status'] for x in result['candidates']],['unavailable','available'])
+        self.assertEqual([x['status'] for x in result['candidates']],['not_available','available'])
         self.assertEqual(saved,[b'pdf']);self.assertEqual(result['status'],'partial')
     def test_specified_pmid_never_switches(self):
         plan={'tools':['A','B'],'query':'query','drug':'','pmid':'1'}
@@ -39,3 +39,14 @@ class FreeToolsTests(unittest.TestCase):
         with patch('demo_free.search',return_value=self.papers),patch('demo_free.enrich',side_effect=lambda x:x),patch('demo_free.resolve_compound',side_effect=ValueError('ambiguous')):
             result=demo_free.run(plan,lambda x:None,lambda x:None)
         self.assertEqual(result['status'],'partial');self.assertEqual(len(result['candidates']),2)
+
+    def test_explicit_cid_and_fulltext_failure_types(self):
+        props={'PropertyTable':{'Properties':[{'CID':2519,'SMILES':'C'}]}}
+        with patch('demo_free.public_json',return_value=props) as request:
+            self.assertEqual(demo_free.resolve_compound('CID: 2519')['cid'],2519)
+            self.assertIn('/cid/2519/',request.call_args.args[0])
+        plan={'tools':['A','B'],'query':'x','drug':'','pmid':''}
+        with patch('demo_free.search',return_value=self.papers),patch('demo_free.enrich',side_effect=lambda x:x), \
+             patch('demo_free.fetch_open_pdf',side_effect=[OpenAccessUnavailable('busy','transient'),OpenAccessUnavailable('wrong','identity_unconfirmed')]):
+            result=demo_free.run(plan,lambda x:None,lambda x:self.fail('must not save'))
+        self.assertEqual([x['status'] for x in result['candidates']],['transient','identity_unconfirmed'])

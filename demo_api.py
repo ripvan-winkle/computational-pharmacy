@@ -1,5 +1,6 @@
 """Standalone fixed-case visitor service; it never mounts private app routes."""
 from pathlib import Path
+import asyncio
 import fcntl
 import hashlib
 import json
@@ -132,8 +133,13 @@ def run_visitor(run_id,mode,prompt):
                     finally:
                         if os.path.exists(tmp):os.unlink(tmp)
                     update(DATA,run_id,{'document_sha256':hashlib.sha256(raw).hexdigest()})
-                def publish_free(value):update(DATA,run_id,value)
-                run_free(result,publish_free,save_free_pdf)
+                def publish_free(value):
+                    if value.get('status')=='partial' and value.get('selected') and 'B' in result['tools']:
+                        value={**value,'status':'running','message':'已核验全文，正在准备精读。'}
+                    update(DATA,run_id,value)
+                outcome=run_free(result,publish_free,save_free_pdf)
+                if 'B' in result['tools'] and outcome.get('selected'):
+                    execute_reading(run_id,outcome['selected'])
         else:
             from demo_pipeline import run
             folder=DATA/'runs'/run_id
@@ -159,6 +165,67 @@ def run_visitor(run_id,mode,prompt):
         update(DATA,run_id,{'status':'failed','message':'执行未完成，请查看失败步骤。'})
     finally:
         fcntl.flock(lock.fileno(),fcntl.LOCK_UN);lock.close()
+
+
+def execute_reading(run_id,selected):
+    from demo_runs import _read,update
+    from demo_free import analyze_document
+    folder=DATA/'runs'/run_id
+    state=_read(folder/'state.json') or {}
+    events=list(state.get('events',[]))
+    event={'stage':'reading','title':'论文精读','status':'running','source':'任务内 PDF','input':{'pmid':selected.get('pmid') if selected else None}}
+    events.append(event);update(DATA,run_id,{'status':'running','message':'正在精读全文提取内容。','events':events})
+    start=__import__('time').monotonic()
+    try:
+        raw=(folder/'document.pdf').read_bytes()
+        current=_read(folder/'state.json') or {}
+        if not secrets.compare_digest(hashlib.sha256(raw).hexdigest(),current.get('document_sha256','')):raise ValueError('全文文件校验失败')
+        report=analyze_document(raw,selected)
+        event.update(status='completed',elapsed_ms=round((__import__('time').monotonic()-start)*1000),output={'findings_count':len(report['findings']),'scope':report['scope']})
+        missing=any(e.get('status')=='failed' for e in events)
+        if 'C' in current.get('plan',{}).get('tools',[]):
+            status='partial';message='精读与预测已分别完成，证据对照尚需核验。' if current.get('prediction') else '精读已完成，预测未完成。'
+        else:status='partial' if missing else 'completed';message='精读完成；结论需人工核对。'
+        update(DATA,run_id,{'status':status,'message':message,'events':events,'report':report})
+    except Exception:
+        event.update(status='failed',error='精读失败或未获得可核对引文，请检查全文和模型服务。',elapsed_ms=round((__import__('time').monotonic()-start)*1000))
+        update(DATA,run_id,{'status':'partial','message':'精读未完成，其他已完成步骤仍可查看。','events':events})
+
+
+@app.post('/demo/api/runs/{run_id}/document')
+async def upload_visitor_document(run_id:str,request:Request):
+    from demo_runs import get,attach
+    from demo_free import validate_uploaded_pdf
+    token=request.headers.get('X-Run-Token');state=get(DATA,run_id,token)
+    if not state:return JSONResponse({'error':'任务不存在或不可访问'},status_code=404)
+    version=request.headers.get('X-Run-Version','');pmid=request.headers.get('X-Pmid','')
+    if not version.isascii() or not version.isdigit():return JSONResponse({'error':'缺少有效任务版本'},status_code=400)
+    plan=state.get('plan',{});paper=None
+    if pmid:
+        paper=next((entry['paper'] for entry in state.get('candidates',[]) if entry.get('paper',{}).get('pmid')==pmid),None)
+        if not paper or (plan.get('pmid') and plan['pmid']!=pmid):return JSONResponse({'error':'选文不属于当前任务'},status_code=400)
+    elif not plan.get('requires_document'):return JSONResponse({'error':'请先选择当前任务中的论文'},status_code=400)
+    raw=b''
+    async for chunk in request.stream():
+        raw+=chunk
+        if len(raw)>20*1024*1024:return JSONResponse({'error':'PDF 大小须在 20 MB 以内'},status_code=413)
+    try:await asyncio.to_thread(validate_uploaded_pdf,raw,paper)
+    except ValueError as exc:return JSONResponse({'error':str(exc)},status_code=400)
+    lock=(DATA/'execution.lock').open('a+')
+    try:fcntl.flock(lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close();return JSONResponse({'error':'当前已有任务执行，请稍后重试。'},status_code=409)
+    try:
+        new=attach(DATA,run_id,token,int(version),raw,paper)
+        if not new:
+            fcntl.flock(lock.fileno(),fcntl.LOCK_UN);lock.close();return JSONResponse({'error':'任务不存在或不可访问'},status_code=404)
+    except (ValueError,FileExistsError) as exc:
+        fcntl.flock(lock.fileno(),fcntl.LOCK_UN);lock.close();return JSONResponse({'error':str(exc)},status_code=409)
+    def resume():
+        try:execute_reading(run_id,paper)
+        finally:fcntl.flock(lock.fileno(),fcntl.LOCK_UN);lock.close()
+    threading.Thread(target=resume,daemon=True).start()
+    return JSONResponse(new,headers={'Cache-Control':'no-store'})
 
 
 @app.post('/demo/api/runs')

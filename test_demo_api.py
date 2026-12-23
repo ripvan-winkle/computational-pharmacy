@@ -139,6 +139,35 @@ class IsolatedDemoTests(unittest.TestCase):
             (folder/'document.pdf').write_bytes(b'%PDF-changed')
             self.assertEqual(client.get(url,headers={'X-Run-Token':created['token']}).status_code,404)
 
+    def test_upload_resume_rejects_wrong_document_and_preserves_prediction(self):
+        import fitz
+        from demo_runs import update
+        title='A distinct scientific research title'
+        def pdf(text):
+            doc=fitz.open();doc.new_page().insert_text((50,80),text);raw=doc.tobytes();doc.close();return raw
+        with TestClient(demo_api.app) as client:
+            body={'mode':'free','prompt':'test','request_id':str(uuid.uuid4())}
+            created=client.post('/demo/api/runs',json=body).json();run_id=body['request_id'];token=created['token']
+            state=update(Path(self.tmp.name),run_id,{'status':'waiting_input','plan':{'tools':['A','B','C'],'pmid':'123'},
+                'candidates':[{'paper':{'pmid':'123','title':title},'status':'unavailable'}],
+                'events':[{'stage':'prediction','status':'completed'}],'prediction':{'raw':[{'target':'preserved'}]}})
+            url='/demo/api/runs/'+run_id+'/document'
+            headers={'X-Run-Token':token,'X-Run-Version':str(state['version']),'X-Pmid':'123','Content-Type':'application/pdf'}
+            self.assertEqual(client.post(url,content=b'%PDF-bad',headers=headers).status_code,400)
+            self.assertEqual(client.post(url,content=pdf('Different paper'),headers=headers).status_code,400)
+            self.assertEqual(client.post(url,content=pdf(title),headers={**headers,'X-Pmid':'456'}).status_code,400)
+            report={'findings':[{'claim':'test','quote':'test','page':1}], 'scope':'test','coverage':{},'unreadable_pages':[],'ocr_failed_pages':[]}
+            with patch('demo_free.analyze_document',return_value=report) as analyze, patch('demo_free.predict') as predict:
+                response=client.post(url,content=pdf(title),headers=headers)
+                self.assertEqual(response.status_code,200)
+                for _ in range(100):
+                    result=client.get('/demo/api/runs/'+run_id,headers={'X-Run-Token':token}).json()
+                    if result['status']=='partial':break
+                    time.sleep(.01)
+                self.assertEqual(result['prediction']['raw'],[{'target':'preserved'}])
+                self.assertIn('report',result);analyze.assert_called_once();predict.assert_not_called()
+                self.assertEqual(client.post(url,content=pdf(title),headers=headers).status_code,409)
+
     @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS')=='1','Chromium disabled')
     def test_demo_browser_fixed_question_and_isolated_replay(self):
         from playwright.sync_api import sync_playwright
@@ -178,5 +207,47 @@ class IsolatedDemoTests(unittest.TestCase):
                     page.get_by_role('button',name='退出回放').click()
                     self.assertEqual(page.get_by_label('科研问题').input_value(),'')
                     browser.close()
+            finally:
+                server.should_exit=True;thread.join(5);sock.close()
+
+    @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS')=='1','Chromium disabled')
+    def test_demo_browser_upload_resume_and_protected_pdf(self):
+        import fitz
+        from playwright.sync_api import sync_playwright
+        title='A distinct scientific research title'
+        doc=fitz.open();page=doc.new_page();page.insert_text((50,80),title);rect=page.search_for(title)[0]
+        pdf=doc.tobytes();doc.close()
+        paper={'pmid':'123','title':title,'url':'https://pubmed.ncbi.nlm.nih.gov/123/'}
+        plan={'status':'ready','tools':['A','B','C'],'query':'test','drug':'test','pmid':'123'}
+        report={'findings':[{'claim':'Test finding','quote':title,'page':1,'rect':list(rect),'width':595,'height':842}],
+                'identity_status':'matched','scope':'test','coverage':{'sent_blocks':1,'total_blocks':1,'clipped_blocks':0},
+                'unreadable_pages':[],'ocr_failed_pages':[]}
+        def fake_run(plan,publish,save):
+            result={'status':'waiting_input','message':'请上传 PDF','plan':plan,'candidates':[{'paper':paper,'status':'not_available'}],
+                    'events':[{'stage':'prediction','title':'预测','status':'completed'}],'prediction':{'human':[],'raw':[],'count':0,'model':'test','notice':'test'}}
+            publish(result);return result
+        sock=socket.socket();sock.bind(('127.0.0.1',0));sock.listen(128)
+        server=uvicorn.Server(uvicorn.Config(demo_api.app,log_level='error'))
+        with patch('demo_planner.plan',return_value=plan),patch('demo_free.run',side_effect=fake_run), \
+             patch('demo_free.analyze_document',return_value=report),patch('demo_free.predict') as predict:
+            thread=threading.Thread(target=server.run,kwargs={'sockets':[sock]},daemon=True);thread.start()
+            try:
+                for _ in range(500):
+                    if server.started:break
+                    time.sleep(.01)
+                with sync_playwright() as p:
+                    browser=p.chromium.launch(headless=True);page=browser.new_page();requests=[]
+                    page.on('request',lambda req:requests.append(req) if req.url.endswith('/document') and req.method=='GET' else None)
+                    page.goto('http://127.0.0.1:%d/demo/'%sock.getsockname()[1])
+                    page.get_by_label('科研问题').fill('test')
+                    page.get_by_role('button',name='开始分析').click()
+                    page.get_by_text('请上传 PDF',exact=False).first.wait_for()
+                    page.get_by_label('上传 PMID 123 的 PDF').set_input_files({'name':'test.pdf','mimeType':'application/pdf','buffer':pdf})
+                    page.get_by_role('button',name='上传并继续精读').click()
+                    page.get_by_text('Test finding').wait_for()
+                    page.get_by_role('button',name='查看原文',exact=False).click()
+                    page.wait_for_function("document.querySelector('.page canvas')?.dataset.ready === 'true'")
+                    self.assertTrue(requests);self.assertTrue(requests[-1].headers.get('x-run-token'))
+                    predict.assert_not_called();browser.close()
             finally:
                 server.should_exit=True;thread.join(5);sock.close()
