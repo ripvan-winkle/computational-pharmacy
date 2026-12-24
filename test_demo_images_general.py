@@ -130,7 +130,7 @@ class ImageAndGeneralTests(unittest.TestCase):
                     page.locator('.ant-upload-list-item').first.get_by_role('button').click()
                     page.get_by_text('first.png').wait_for(state='hidden')
                     self.assertEqual(page.locator('.ant-upload-list-item').count(),1)
-                    self.assertIn('sample.png',page.locator('.ant-upload-list').inner_text())
+                    self.assertIn('sample.png',page.locator('.lite-upload .ant-upload-list').inner_text())
                     self.assertEqual(uploads,[])
                     page.get_by_role('button',name='开始分析').click()
                     page.get_by_text('样本量为20人').wait_for()

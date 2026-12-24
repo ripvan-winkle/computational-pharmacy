@@ -237,7 +237,8 @@ def execute_reading(run_id,selected):
         raw=(folder/'document.pdf').read_bytes()
         current=_read(folder/'state.json') or {}
         if not secrets.compare_digest(hashlib.sha256(raw).hexdigest(),current.get('document_sha256','')):raise ValueError('全文文件校验失败')
-        report=analyze_document(raw,selected)
+        question=current.get('prompt','') if current.get('mode')=='pdf' else ''
+        report=analyze_document(raw,selected,question) if question else analyze_document(raw,selected)
         event.update(status='completed',elapsed_ms=round((__import__('time').monotonic()-start)*1000),output={'findings_count':len(report['findings']),'scope':report['scope']})
         missing=any(e.get('status')=='failed' for e in events)
         changes={'events':events,'report':report}
@@ -318,7 +319,7 @@ async def start_visitor_run(run_id:str,request:Request):
         if len(raw)>32:return JSONResponse({'error':'请求过长'},status_code=413)
     if raw.strip() not in (b'',b'{}'):return JSONResponse({'error':'请求格式无效'},status_code=400)
     try:state,started=claim(DATA,run_id,request.headers.get('X-Run-Token'))
-    except ValueError:return JSONResponse({'error':'请先上传图片'},status_code=400)
+    except ValueError:return JSONResponse({'error':'请先上传文件'},status_code=400)
     if not state:return JSONResponse({'error':'任务不存在或不可访问'},status_code=404,headers={'Cache-Control':'no-store'})
     if started:threading.Thread(target=run_visitor,args=(run_id,state['mode'],state['prompt']),daemon=True).start()
     return JSONResponse(state,headers={'Cache-Control':'no-store'})

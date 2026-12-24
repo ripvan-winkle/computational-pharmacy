@@ -59,7 +59,7 @@ def _clean_finished(base:Path):
 def create(root:Path, payload, token=None):
     if not isinstance(payload,dict) or set(payload)-{'request_id','mode','prompt'}:raise ValueError('请求格式无效')
     request_id=payload.get('request_id');mode=payload.get('mode');prompt=payload.get('prompt','')
-    if not _valid_id(request_id) or mode not in ('fixed','free','image') or not isinstance(prompt,str) or len(prompt)>2000:
+    if not _valid_id(request_id) or mode not in ('fixed','free','image','pdf') or not isinstance(prompt,str) or len(prompt)>2000:
         raise ValueError('任务编号或输入无效')
     if mode=='free' and not prompt.strip():raise ValueError('请输入问题')
     if mode=='fixed' and prompt:raise ValueError('固定模式不接受自定义问题')
@@ -78,6 +78,7 @@ def create(root:Path, payload, token=None):
         credential=secrets.token_urlsafe(32)
         state={**data,'status':'not_started','message':'任务已创建，执行能力尚未接入。','created_at':time.time(),
                'version':0,'events':[],'fingerprint':fingerprint,'token_hash':hashlib.sha256(credential.encode()).hexdigest()}
+        if mode=='pdf':state['plan']={'tools':['B'],'requires_document':True,'reason':'独立上传 PDF 精读'}
         try:_write(folder/'state.json',state)
         except Exception:
             folder.rmdir();raise
@@ -115,8 +116,8 @@ def claim(root:Path,run_id,token):
         state=_read(folder/'state.json')
         if not _authenticated(state,token):return None,False
         if state.get('status')!='not_started':return public(state),False
-        if state.get('mode')=='image' and not state.get('images'):
-            raise ValueError('请先上传图片')
+        if (state.get('mode')=='image' and not state.get('images')) or state.get('mode')=='pdf':
+            raise ValueError('请先上传文件')
         state.update(status='queued',message='任务已接收。',version=state.get('version',0)+1)
         _write(folder/'state.json',state)
         return public(state),True
@@ -154,7 +155,9 @@ def attach(root:Path,run_id,token,version,raw,paper):
         state=_read(folder/'state.json')
         if not _authenticated(state,token):return None
         if type(version) is not int or state.get('version')!=version:raise FileExistsError('任务已变更，请重新选择论文')
-        if state.get('mode')!='free' or state.get('status')!='waiting_input' or 'B' not in state.get('plan',{}).get('tools',[]):
+        is_free=state.get('mode')=='free' and state.get('status')=='waiting_input'
+        is_pdf=state.get('mode')=='pdf' and state.get('status')=='not_started' and paper is None
+        if not (is_free or is_pdf) or 'B' not in state.get('plan',{}).get('tools',[]):
             raise ValueError('当前任务不接受上传')
         fd,tmp=tempfile.mkstemp(prefix='.pdf-',dir=folder)
         try:

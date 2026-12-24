@@ -157,10 +157,10 @@ def validate_uploaded_pdf(raw,paper):
     except Exception as exc:raise ValueError('PDF 损坏或无法解析') from exc
 
 
-def analyze_document(raw,selected):
+def analyze_document(raw,selected,question=''):
     from app import extract_pages, analyze_pages
     pages=extract_pages(raw)
-    findings,truncated=analyze_pages(pages)
+    findings,truncated=analyze_pages(pages,question) if question else analyze_pages(pages)
     blocks=[block for page in pages for block in page['blocks']]
     return {'findings':findings,'selected':selected,'identity_status':'matched' if selected else 'independent',
             'coverage':{'sent_blocks':min(len(blocks),100),'total_blocks':len(blocks),
