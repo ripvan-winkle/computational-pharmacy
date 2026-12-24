@@ -141,3 +141,68 @@ class HomePdfTests(unittest.TestCase):
         finally:
             server.should_exit=True;thread.join(5);sock.close()
             self.client=TestClient(demo_api.app);self.client.__enter__()
+
+    @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS')=='1','Chromium disabled')
+    def test_browser_composer_controls_and_keyboard(self):
+        from playwright.sync_api import expect, sync_playwright
+        self.client.__exit__(None,None,None)
+        sock=socket.socket();sock.bind(('127.0.0.1',0));sock.listen(128)
+        server=uvicorn.Server(uvicorn.Config(demo_api.app,log_level='error'))
+        thread=threading.Thread(target=server.run,kwargs={'sockets':[sock]},daemon=True);thread.start()
+        try:
+            for _ in range(500):
+                if server.started:break
+                time.sleep(.01)
+            with patch('app.request_findings',return_value=[{'chunk_id':0,'quote':'The sample size was 20 participants.','claim':'样本量为20人'}]) as model,sync_playwright() as p:
+                browser=p.chromium.launch(headless=True)
+                for width in (390,1440):
+                    page=browser.new_page(viewport={'width':width,'height':900})
+                    page.goto('http://127.0.0.1:%d/demo/'%sock.getsockname()[1])
+                    question=page.get_by_label('科研问题');example=page.get_by_role('button',name='昂丹司琼科研证据链示例')
+                    self.assertIn('上方',question.get_attribute('placeholder'))
+                    self.assertLess(page.locator('.demo-field-label').bounding_box()['y'],example.bounding_box()['y'])
+                    self.assertLess(example.bounding_box()['y'],question.bounding_box()['y'])
+                    empty_height=question.bounding_box()['height']
+                    question.fill('\n'.join('line '+str(i) for i in range(30)))
+                    expect(page.get_by_role('button',name='发送分析')).to_have_css('background-color','rgb(0, 92, 230)')
+                    self.assertEqual(question.bounding_box()['height'],empty_height)
+                    metrics=question.evaluate('(e)=>({height:e.clientHeight,scroll:e.scrollHeight,padding:parseFloat(getComputedStyle(e).paddingBottom)})')
+                    self.assertGreater(metrics['scroll'],metrics['height']);self.assertGreaterEqual(metrics['padding'],40)
+                    bounds=question.bounding_box()
+                    for label in ('选择 PDF','发送分析'):
+                        control=page.get_by_role('button',name=label);box=control.bounding_box()
+                        self.assertGreaterEqual(box['x'],bounds['x']);self.assertLessEqual(box['x']+box['width'],bounds['x']+bounds['width'])
+                        self.assertGreaterEqual(box['y'],bounds['y']);self.assertLessEqual(box['y']+box['height'],bounds['y']+bounds['height'])
+                    question.focus();page.keyboard.press('Tab')
+                    self.assertEqual(page.evaluate('document.activeElement.getAttribute("aria-label")'),'选择 PDF')
+                    page.keyboard.press('Tab');self.assertEqual(page.evaluate('document.activeElement.getAttribute("aria-label")'),'发送分析')
+                    self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+                    page.get_by_label('上传论文 PDF').set_input_files({'name':'first.pdf','mimeType':'application/pdf','buffer':sample_pdf()})
+                    expect(page.get_by_text('first.pdf')).to_have_count(1)
+                    page.get_by_role('button',name='移除 PDF').focus();page.keyboard.press('Space');expect(page.get_by_text('first.pdf')).to_have_count(0)
+                    question.fill('')
+                    self.assertTrue(page.get_by_role('button',name='发送分析').is_disabled())
+                    page.get_by_label('上传论文 PDF').set_input_files({'name':'bad.pdf','mimeType':'application/pdf','buffer':b'%PDF-bad'})
+                    page.get_by_role('button',name='发送分析').focus();page.keyboard.press('Enter')
+                    page.get_by_text('PDF 损坏或无法解析',exact=False).wait_for()
+                    page.get_by_label('上传论文 PDF').set_input_files({'name':'good.pdf','mimeType':'application/pdf','buffer':sample_pdf()})
+                    expect(page.get_by_text('good.pdf')).to_have_count(1)
+                    self.assertEqual(page.get_by_text('bad.pdf').count(),0)
+                    entered,release=threading.Event(),threading.Event()
+                    def slow_model(*args):
+                        entered.set();release.wait(5)
+                        return [{'chunk_id':0,'quote':'The sample size was 20 participants.','claim':'样本量为20人'}]
+                    model.side_effect=slow_model;before=model.call_count
+                    try:
+                        page.get_by_role('button',name='发送分析').evaluate('(button)=>{button.click();button.click()}')
+                        self.assertTrue(entered.wait(5))
+                        page.locator('button[aria-label="发送分析"].ant-btn-loading').wait_for()
+                        self.assertTrue(page.get_by_label('上传论文 PDF').is_disabled())
+                        self.assertEqual(model.call_count,before+1)
+                    finally:release.set()
+                    page.get_by_text('样本量为20人').wait_for()
+                    page.close()
+                browser.close()
+        finally:
+            server.should_exit=True;thread.join(5);sock.close()
+            self.client=TestClient(demo_api.app);self.client.__enter__()
