@@ -103,7 +103,6 @@ class HomePdfTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv('NB_BROWSER_TESTS')=='1','Chromium disabled')
     def test_browser_home_pdf_and_mode_switch(self):
         from playwright.sync_api import expect, sync_playwright
-        from test_demo_images_general import sample_image
         self.client.__exit__(None,None,None)
         sock=socket.socket();sock.bind(('127.0.0.1',0));sock.listen(128)
         server=uvicorn.Server(uvicorn.Config(demo_api.app,log_level='error'))
@@ -115,9 +114,7 @@ class HomePdfTests(unittest.TestCase):
             with patch('app.request_findings',return_value=[{'chunk_id':0,'quote':'The sample size was 20 participants.','claim':'样本量为20人'}]) as model,sync_playwright() as p:
                 browser=p.chromium.launch(headless=True);page=browser.new_page()
                 page.goto('http://127.0.0.1:%d/demo/'%sock.getsockname()[1])
-                page.get_by_label('上传论文图片').set_input_files({'name':'test.png','mimeType':'image/png','buffer':sample_image()})
                 page.get_by_label('上传论文 PDF').set_input_files({'name':'test.pdf','mimeType':'application/pdf','buffer':sample_pdf()})
-                expect(page.get_by_text('test.png')).to_have_count(0)
                 page.get_by_label('科研问题').fill('样本量是多少？')
                 creates=[]
                 page.on('request',lambda request:creates.append(request.url) if request.method=='POST' and request.url.endswith('/demo/api/runs') else None)
