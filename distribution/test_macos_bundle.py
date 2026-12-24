@@ -127,9 +127,11 @@ def main():
                     with sync_playwright() as p:
                         browser=p.chromium.launch(headless=True);page=browser.new_page()
                         page.goto(base+'/demo/')
+                        assert page.get_by_label('上传论文图片').count()==0
+                        assert page.get_by_role('button',name='昂丹司琼科研证据链示例').bounding_box()['y'] < page.get_by_label('科研问题').bounding_box()['y']
                         page.get_by_label('上传论文 PDF').set_input_files({'name':'sample.pdf','mimeType':'application/pdf','buffer':raw})
                         page.get_by_label('科研问题').fill('What was the sample size?')
-                        page.get_by_role('button',name='开始分析').click()
+                        page.get_by_role('button',name='发送分析').click()
                         page.get_by_text('The sample size was 20 participants.',exact=True).wait_for()
                         page.get_by_role('button',name='查看原文',exact=False).click()
                         page.locator('.page canvas[data-ready="true"]').wait_for();page.locator('.page .mark').wait_for()

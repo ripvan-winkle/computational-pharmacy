@@ -18,9 +18,9 @@
 
 运行时数据默认写入当前用户的 `~/Library/Application Support/ResearchAgentDemo/data`，不使用原项目的数据库。可在启动前设置 `DEMO_DATA_DIR` 指向另一个独立目录、设置 `NB_DEMO_PORT` 更换端口。不要将用户数据目录随作业包分发。
 
-## 扫描件和图片 OCR
+## 扫描 PDF 的 OCR
 
-文本型 PDF 可直接分析。扫描 PDF 和图片需要另行安装 Tesseract 和 `eng`、`chi_sim` 语言数据；本包不含 Homebrew 程序或语言包。Apple Silicon 的 Homebrew 用户可自行安装 `tesseract` 和包含简体中文数据的 `tesseract-lang`，并检查 `tesseract --list-langs`。如语言数据不在 `/opt/homebrew/share/tessdata`，请设置 `TESSDATA_PREFIX` 为包含两个 `.traineddata` 文件的目录。缺少组件时 OCR 会提示失败，其他流程仍可启动。
+文本型 PDF 可直接分析。扫描 PDF 需要另行安装 Tesseract 和 `eng`、`chi_sim` 语言数据；本包不含 Homebrew 程序或语言包。Apple Silicon 的 Homebrew 用户可自行安装 `tesseract` 和包含简体中文数据的 `tesseract-lang`，并检查 `tesseract --list-langs`。如语言数据不在 `/opt/homebrew/share/tessdata`，请设置 `TESSDATA_PREFIX` 为包含两个 `.traineddata` 文件的目录。缺少组件时 OCR 会提示失败，其他流程仍可启动。当前首页不显示单独的图片上传入口。
 
 ## 许可证及边界
 
